@@ -8,7 +8,7 @@ import { shelfOptions } from '../world/shelf-arrange.js';
 import { has } from '../core/platform.js';
 
 export const FORMAT_LABEL = { pdf: 'PDF', epub: 'EPUB', mobi: 'MOBI', azw3: 'AZW3', fb2: 'FB2', cbz: 'CBZ', txt: 'TXT', md: 'Markdown', html: 'HTML', docx: 'Word', rtf: 'RTF' };
-const formatOf = (b) => FORMAT_LABEL[b?.format] || String(b?.format || '').toUpperCase();
+const formatOf = (b) => (b?.sourceFormat ? String(b.sourceFormat).toUpperCase() : FORMAT_LABEL[b?.format] || String(b?.format || '').toUpperCase());
 
 /** The key on the book card (HTML, like peek.keys): H marks the book as read or as unread. */
 export function readKeyHint(book) {

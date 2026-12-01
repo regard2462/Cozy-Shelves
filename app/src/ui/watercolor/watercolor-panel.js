@@ -272,9 +272,11 @@ export async function mount(container, ctx, params = {}) {
     catch { return viaImg(url); }
   }
   async function loadReference() {
+    let pickedBlob = null;
     try {
       const path = await ctx.api.files.pickFile(T('Referenzbild wählen', 'Choose reference image'), [{ name: 'Bilder', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'] }]);
       if (!path) return;
+      if (typeof path === 'string' && path.startsWith('blob:')) { pickedBlob = path; blobUrls.push(path); }
       const img = await loadImageFromPath(path);
       // the previous picture's blob URL goes before the new one takes its place (it is the last one in the list)
       const keep = blobUrls.length && img.src === blobUrls[blobUrls.length - 1] ? blobUrls.pop() : null;
@@ -282,7 +284,10 @@ export async function mount(container, ctx, params = {}) {
       st.refImg = img;
       clear(refThumb); refThumb.appendChild(h('img', { src: st.refImg.src, alt: '' }));
       applyRef();
-    } catch (e) { toast(T('Bild konnte nicht geladen werden', 'Could not load image')); }
+    } catch (e) {
+      if (pickedBlob) { const i = blobUrls.indexOf(pickedBlob); if (i >= 0) blobUrls.splice(i, 1); try { URL.revokeObjectURL(pickedBlob); } catch {} }
+      toast(T('Bild konnte nicht geladen werden', 'Could not load image'));
+    }
   }
   function clearReference() { st.refImg = null; clear(refThumb); applyRef(); dropBlobUrls(); }
   function applyRef() {
@@ -338,18 +343,25 @@ export async function mount(container, ctx, params = {}) {
   }
   async function runFromPhoto(imgOverride) {
     if (st.genBusy) return;
-    let img = imgOverride;
+    let img = imgOverride, tempBlob = null;
     if (!img) {
       const path = await ctx.api.files.pickFile(T('Foto wählen', 'Choose photo'), [{ name: 'Bilder', extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp'] }]);
       if (!path) return;
-      try { img = await loadImageFromPath(path); } catch { toast(T('Bild konnte nicht geladen werden', 'Could not load image')); return; }
+      if (typeof path === 'string' && path.startsWith('blob:')) tempBlob = path;
+      try { img = await loadImageFromPath(path); } catch {
+        if (tempBlob) { try { URL.revokeObjectURL(tempBlob); } catch {} }
+        toast(T('Bild konnte nicht geladen werden', 'Could not load image')); return;
+      }
     }
     genBusy(true); st.genPhoto = img; setProgress(0, T('Analysiere …', 'Analysing …'));
     try {
       const url = await generateFromImage(img, { seed: st.genSeed, strokes: 1, ...genOpts(), onProgress: (v, label) => setProgress(v, label) });
       showResult(url); setProgress(1, T('Fertig', 'Done'));
     } catch (e) { console.error('[watercolor] from image', e); toast(T('Generator-Fehler', 'Generator error')); setProgress(0, ''); }
-    genBusy(false);
+    finally {
+      if (tempBlob) { try { URL.revokeObjectURL(tempBlob); } catch {} }
+      genBusy(false);
+    }
   }
   /** Re-runs the generator directly on the easel simulation (same seed -> same picture, but real, editable pigment). */
   async function useGenerated() {

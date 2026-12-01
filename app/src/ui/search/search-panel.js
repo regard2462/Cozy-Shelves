@@ -211,10 +211,11 @@ export async function mount(container, ctx, params = {}) {
     if (items.length < b.hits) {
       const more = h('button.linkish.fts-more', { type: 'button' }, T('Weitere Treffer zeigen ({n})', 'Show more hits ({n})', { n: b.hits - items.length }));
       more.onclick = async () => {
+        const mySeq = seq;
         more.disabled = true;
         let r = null;
         try { r = await api.invoke('fulltext:more', { q: memory.result?.q || input.value, id: b.id, offset: items.length, count: HITS_MORE }); } catch {}
-        if (disposed || !r?.items?.length) { more.disabled = false; return; }
+        if (disposed || mySeq !== seq || !group.isConnected || !r?.items?.length) { more.disabled = false; return; }
         memory.extra.set(b.id, [...(memory.extra.get(b.id) || []), ...r.items]);
         const fresh = bookGroup(b);
         group.replaceWith(fresh);

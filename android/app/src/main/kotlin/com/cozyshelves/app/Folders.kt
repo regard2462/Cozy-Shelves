@@ -120,7 +120,7 @@ class Folders(context: Context) {
         walkTree(uri, DocumentsContract.getTreeDocumentId(uri), "", 0, out)
       }
     } catch (ex: Exception) { Log.w(TAG, "folder unreadable: " + e.name, ex); return null }
-    synchronized(this) { listings[key] = out.associateBy { it.relPath } }
+    synchronized(this) { if (entries.containsKey(key)) listings[key] = out.associateBy { it.relPath } }
     return out
   }
 
@@ -129,15 +129,25 @@ class Folders(context: Context) {
     val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, docId)
     val dirs = ArrayList<Pair<String, String>>()
     app.contentResolver.query(children, PROJECTION, null, null, null)?.use { c ->
+      val iId = c.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID).let { if (it >= 0) it else 0 }
+      val iName = c.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME).let { if (it >= 0) it else 1 }
+      val iMime = c.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE).let { if (it >= 0) it else 2 }
+      val iSize = c.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE).let { if (it >= 0) it else 3 }
+      val iMtime = c.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED).let { if (it >= 0) it else 4 }
       while (c.moveToNext()) {
-        val id = c.getString(0) ?: continue
-        val name = c.getString(1) ?: continue
+        val id = c.getString(iId) ?: continue
+        val name = c.getString(iName) ?: continue
         if (name.startsWith(".")) continue
-        if ((c.getString(2) ?: "") == DocumentsContract.Document.MIME_TYPE_DIR) { dirs.add(id to name); continue }
-        out.add(Item(prefix + name, name, if (c.isNull(3)) 0 else c.getLong(3), if (c.isNull(4)) 0 else c.getLong(4), id, null))
+        if ((c.getString(iMime) ?: "") == DocumentsContract.Document.MIME_TYPE_DIR) { dirs.add(id to name); continue }
+        val sz = if (c.isNull(iSize)) 0L else c.getLong(iSize).coerceAtLeast(0L)
+        val mt = if (c.isNull(iMtime)) 0L else c.getLong(iMtime)
+        out.add(Item(prefix + name, name, sz, mt, id, null))
       }
     }
-    for ((id, name) in dirs) walkTree(tree, id, "$prefix$name/", depth + 1, out)
+    for ((id, name) in dirs) {
+      try { walkTree(tree, id, "$prefix$name/", depth + 1, out) }
+      catch (ex: Exception) { Log.w(TAG, "subfolder unreadable: $prefix$name", ex) }
+    }
   }
 
   private fun walkDir(dir: File, prefix: String, depth: Int, out: MutableList<Item>) {

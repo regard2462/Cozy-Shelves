@@ -11,6 +11,7 @@ export function createStore(api) {
   const dirty = new Set();
   let timer = null, loaded = false;
   const listeners = new Set();
+  const removedFns = new Set();     // told when a reading-list entry is removed (its offline copy goes with it)
   const invoke = (ch, ...a) => (typeof api?.invoke === 'function' ? api.invoke(ch, ...a) : Promise.resolve(null));
 
   async function load(legacy) {
@@ -102,7 +103,12 @@ export function createStore(api) {
     changed('readingList');
     return it;
   }
-  function removeLater(url) { d.readingList = d.readingList.filter((x) => !samePage(x.url, url)); changed('readingList'); }
+  function removeLater(url) {
+    const it = laterOf(url);
+    d.readingList = d.readingList.filter((x) => !samePage(x.url, url));
+    changed('readingList');
+    if (it) for (const fn of removedFns) { try { fn(it.url); } catch (e) { console.error('[browser] store listener', e); } }
+  }
   /** Reading progress of a page on the list (0..1, the reader page or the scroll position). */
   function progress(url, value, mode) {
     const it = laterOf(url);
@@ -135,6 +141,7 @@ export function createStore(api) {
   return {
     get data() { return d; }, get loaded() { return loaded; },
     load, flush, onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+    onLaterRemoved(fn) { removedFns.add(fn); return () => removedFns.delete(fn); },
     visit, retitle, forget, clearHistory,
     bookmarkOf, addBookmark, updateBookmark, removeBookmark, folders,
     laterOf, addLater, removeLater, progress, setRead,

@@ -9,6 +9,7 @@
 // Sprache, 'ut' mit Untertiteln, 'ov' Originalversion) or null. Pure module: `fetch` is injected.
 'use strict';
 const channels = require('./channels');
+const { withDeadline } = require('../net-util');
 const { fromUrl, classOf } = require('./heights');
 
 const API = 'https://mediathekviewweb.de/api';
@@ -170,14 +171,14 @@ function createClient({ fetch, onItems, now = Date.now, timeout = 15000 } = {}) 
 
   async function request(url, init) {
     await slot();
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(new Error('timeout')), timeout);
     try {
-      const res = await fetch(url, { ...init, signal: ctrl.signal, headers: { 'User-Agent': UA, Accept: 'application/json', ...(init && init.headers) } });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return await res.json();
+      return await withDeadline(timeout, async (signal) => {
+        const res = await fetch(url, { ...init, signal, headers: { 'User-Agent': UA, Accept: 'application/json', ...(init && init.headers) } });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return await res.json();
+      });
     } catch (e) { throw friendly(e); }
-    finally { clearTimeout(timer); release(); }
+    finally { release(); }
   }
   function memo(key, ttl, fn) {
     const hit = cache.get(key);

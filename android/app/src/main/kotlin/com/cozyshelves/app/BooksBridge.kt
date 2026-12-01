@@ -4,14 +4,19 @@ import android.os.Build
 import android.webkit.JavascriptInterface
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.Executors
 
 /**
  * window.AndroidBooks in the page (docs/CONTRACTS.md, "Android-App"). Every method runs on the WebView's bridge
  * thread; what touches the activity is posted to the main thread. The folder picker answers through
- * window.__cozyshelvesWeb.androidFolder({ requestId, key, name }) (null for key and name when cancelled).
+ * window.__cozyshelvesWeb.androidFolder({ requestId, key, name }) (null for key and name when cancelled); the folder
+ * listing answers through window.__cozyshelvesWeb.androidListing({ requestId, files }) (files null when unreadable).
  * Nothing here returns personal data: no paths, no account, no device identifiers.
  */
 class BooksBridge(private val activity: MainActivity, private val folders: Folders) {
+  // one listing at a time: a walk of a big SAF tree is slow and several at once only compete for the content provider
+  private val lister = Executors.newSingleThreadExecutor { r -> Thread(r, "cozy-folder-list").apply { isDaemon = true } }
+
   @JavascriptInterface
   fun version(): String = BuildConfig.VERSION_NAME
 
@@ -41,9 +46,23 @@ class BooksBridge(private val activity: MainActivity, private val folders: Folde
   @JavascriptInterface
   fun forgetFolder(key: String) { folders.forget(key) }
 
-  /** All files of the folder as JSON [{ relPath, name, size, mtime }], null when it cannot be read. */
+  /**
+   * All files of the folder as JSON [{ relPath, name, size, mtime }], null when it cannot be read. Blocks the calling
+   * (JavaScript) thread for the whole walk: kept for compatibility, the page uses listFilesAsync.
+   */
   @JavascriptInterface
   fun listFiles(key: String): String? = folders.listJson(key)
+
+  /** The same listing on a background thread; the answer comes through androidListing() with this request id. */
+  @JavascriptInterface
+  fun listFilesAsync(key: String, requestId: String) {
+    try {
+      lister.execute {
+        val json = try { folders.listJson(key) } catch (e: Exception) { null }
+        activity.deliverListing(requestId, json)
+      }
+    } catch (e: Exception) { activity.deliverListing(requestId, null) }
+  }
 
   @JavascriptInterface
   fun keepScreenOn(on: Boolean) { activity.runOnUiThread { activity.keepScreenOn(on) } }

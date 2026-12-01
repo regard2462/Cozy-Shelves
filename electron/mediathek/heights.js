@@ -8,6 +8,7 @@
 // address is ever requested (no master is guessed next to a variant).
 // Results are kept in userData/mediathek/heights.json (keyed by address). Pure functions plus an injected fetch.
 'use strict';
+const { withDeadline } = require('../net-util');
 
 const UA = 'CozyShelves/0.7 (Mediathek)';
 /** The usual picture heights; a measured class within 2.5 % of one of them takes its name. */
@@ -117,11 +118,8 @@ async function probeMp4(url, { fetch, timeout = 12000, maxRequests = 10, signal 
   let requests = 0, total = null;
   async function read(start, length) {
     if (++requests > maxRequests) throw new Error('too many requests');
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(new Error('timeout')), timeout);
-    if (signal) signal.addEventListener('abort', () => ctrl.abort(signal.reason), { once: true });
-    try {
-      const res = await fetch(url, { headers: { 'User-Agent': UA, Accept: '*/*', Range: `bytes=${start}-${start + length - 1}` }, redirect: 'follow', signal: ctrl.signal });
+    return withDeadline(timeout, async (sig) => {
+      const res = await fetch(url, { headers: { 'User-Agent': UA, Accept: '*/*', Range: `bytes=${start}-${start + length - 1}` }, redirect: 'follow', signal: sig });
       if (!res.ok) { try { await res.body?.cancel(); } catch {} throw new Error('HTTP ' + res.status); }
       const m = /\/(\d+)\s*$/.exec(res.headers.get('content-range') || '');
       if (m) total = +m[1];
@@ -136,7 +134,7 @@ async function probeMp4(url, { fetch, timeout = 12000, maxRequests = 10, signal 
         return Buffer.concat(chunks.map((c) => Buffer.from(c))).subarray(0, length);
       }
       return Buffer.from(await res.arrayBuffer());
-    } finally { clearTimeout(timer); }
+    }, { signal });
   }
   const head = await read(0, 65536);
   if (head.length < 16 || !/^(ftyp|styp|moov|free|skip|wide|mdat|pdin)$/.test(head.toString('latin1', 4, 8))) return null;

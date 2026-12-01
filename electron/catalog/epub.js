@@ -81,10 +81,11 @@ function buildEpub({ title, author, language, identifier, source, sourceUrl, des
   entries.push({ name: 'OEBPS/style.css', data: CSS });
   const coverExt = cover ? (cover.mime === 'image/png' ? 'png' : 'jpg') : null;
   if (cover) entries.push({ name: `OEBPS/cover.${coverExt}`, data: cover.data, store: true });
-  const items = [], spine = [];
+  const items = [], spine = [], seenRes = new Set();
   (resources || []).forEach((r, i) => {
     const name = safeResourceName(r && r.name);
-    if (!name || !r.data) return;
+    if (!name || !r.data || seenRes.has(name)) return;
+    seenRes.add(name);
     entries.push({ name: `OEBPS/${name}`, data: r.data, store: /^image\/(jpeg|png|gif|webp)$/.test(r.mime || '') });
     items.push(`<item id="res${i + 1}" href="${esc(name)}" media-type="${esc(r.mime || 'application/octet-stream')}"/>`);
   });
@@ -254,9 +255,9 @@ function appendChapters(buf, chapters, { resources = [], language } = {}) {
     spine.push(`<itemref idref="${id}"/>`);
     added.push({ title, full: opfDir + file });
   }
-  text = text.replace(/<\/manifest>/i, `${manifest.join('')}</manifest>`).replace(/<\/spine>/i, `${spine.join('')}</spine>`);
+  text = text.replace(/<\/manifest>/i, () => `${manifest.join('')}</manifest>`).replace(/<\/spine>/i, () => `${spine.join('')}</spine>`);
   const now = new Date().toISOString().replace(/\.\d+Z$/, 'Z');
-  text = text.replace(/(<meta\b[^>]*property\s*=\s*"dcterms:modified"[^>]*>)[^<]*(<\/meta>)/i, `$1${now}$2`);
+  text = text.replace(/(<meta\b[^>]*property\s*=\s*"dcterms:modified"[^>]*>)[^<]*(<\/meta>)/i, (_, a, b) => `${a}${now}${b}`);
   opf.data = Buffer.from(text);
 
   if (navItem) {
@@ -278,7 +279,7 @@ function appendChapters(buf, chapters, { resources = [], language } = {}) {
         ncxIds.add(pid);
         return `<navPoint id="${pid}" playOrder="${order}"><navLabel><text>${esc(n.title)}</text></navLabel><content src="${esc(relHref(ncxName, n.full))}"/></navPoint>`;
       });
-      if (/<\/navMap>/i.test(x)) x = x.replace(/<\/navMap>/i, `${points.join('')}</navMap>`);
+      if (/<\/navMap>/i.test(x)) x = x.replace(/<\/navMap>/i, () => `${points.join('')}</navMap>`);
       ncx.data = Buffer.from(x);
     }
   }

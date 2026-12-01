@@ -881,7 +881,13 @@ async function readPicture(file, picture, { maxBytes = 24 * 1024 * 1024 } = {}) 
       const major = head[3], flags = head[5], tsize = syncsafe(head, 6);
       let body = await src.read(pos + 10, Math.min(tsize, maxBytes * 2));
       if (major < 4 && flags & 0x80) body = deUnsync(body);
-      for (let o = 0; o + 10 <= body.length;) {
+      let start = 0;
+      if (flags & 0x40 && major >= 3 && body.length >= 4) {
+        const ehSize = major === 4 ? syncsafe(body, 0) : body.readUInt32BE(0) + 4;
+        if (ehSize > 0 && ehSize < body.length) start = ehSize;
+      }
+      const hsz = major === 2 ? 6 : 10;
+      for (let o = start; o + hsz <= body.length;) {
         if (body[o] === 0) break;
         const h = frameHeader(body, o, major, () => null, o, body.length);
         if (!h) break;
@@ -895,13 +901,34 @@ async function readPicture(file, picture, { maxBytes = 24 * 1024 * 1024 } = {}) 
       return null;
     }
     if (picture.reparse === 'ogg') {
-      const [, comment] = await oggPackets(src, 2, maxBytes * 2);
-      if (!comment) return null;
-      let o = comment.toString('latin1', 0, 8) === 'OpusTags' ? 8 : 7;
+      let comment = null, o = 0;
+      const magic = await src.read(0, 4);
+      if (magic.toString('latin1') === 'fLaC') {
+        let p = 4;
+        for (let guard = 0; guard < 128 && p + 4 <= src.size; guard++) {
+          const bh = await src.read(p, 4);
+          const last = (bh[0] & 0x80) !== 0, type = bh[0] & 0x7f, len = (bh[1] << 16) | (bh[2] << 8) | bh[3];
+          p += 4;
+          if (type === 4 && len > 0 && len <= maxBytes * 2) { comment = await src.read(p, len); o = 0; break; }
+          p += len;
+          if (last) break;
+        }
+      } else {
+        [, comment] = await oggPackets(src, 2, maxBytes * 2);
+        if (comment) {
+          if (comment.toString('latin1', 0, 8) === 'OpusTags') o = 8;
+          else if (comment[0] === 3 && comment.toString('latin1', 1, 7) === 'vorbis') o = 7;
+          else if ((comment[0] & 0x7f) === 4) o = 4;
+          else comment = null;
+        }
+      }
+      if (!comment || o + 4 > comment.length) return null;
       const vl = comment.readUInt32LE(o); o += 4 + vl;
+      if (o + 4 > comment.length) return null;
       const n = comment.readUInt32LE(o); o += 4;
       for (let i = 0; i < n && o + 4 <= comment.length; i++) {
         const len = comment.readUInt32LE(o); o += 4;
+        if (o + len > comment.length) break;
         const s = comment.toString('utf8', o, o + Math.min(len, 64));
         if (/^METADATA_BLOCK_PICTURE=/i.test(s)) {
           const raw = Buffer.from(comment.toString('latin1', o + 23, o + len), 'base64');

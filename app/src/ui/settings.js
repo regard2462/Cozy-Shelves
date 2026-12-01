@@ -9,6 +9,7 @@ import { allVoicesRows } from './tts-all-voices.js';
 import { controllerSection } from '../input/pad-settings.js';
 import { skyRows } from './settings-sky.js';
 import { fulltextRows } from './search/search-settings.js';
+import { calibreSettingsRows } from './calibre-settings.js';
 import { PREFERENCES, preferenceOf } from '../media/quality.js';
 import { FLOOR_STYLES, FLOOR_LABELS, FLOOR_SWATCH, floorStyleOf, floorPreview, floorPainting } from '../world/floor-styles.js';
 import { coverSettingsRows } from './cover-settings.js';
@@ -304,6 +305,8 @@ export async function mount(container, ctx, params = {}) {
         note(tr({ de: '„Ordner = Regale“: Unterordner werden zu Abteilungen und Regalen. „Automatisch“: Bücher werden anhand von Metadaten, ISBN und Schlagwörtern einsortiert.', en: '“Folders = shelves”: sub-folders become departments and shelves. “Automatic”: books are shelved by metadata, ISBN and keywords.' })),
         // the browser version reads the folder in the page; Firefox and Safari forget it when the page closes
         isWeb ? note(tr({ de: 'Im Browser bleiben die Bücher auf deinem Rechner und werden nur gelesen. Chromium-Browser (Edge, Chrome) merken sich den Ordner und fragen nach einem Neustart einmal nach der Erlaubnis; Firefox und Safari brauchen den Ordner nach jedem Neustart erneut. Word- und RTF-Dateien bleiben im Browser außen vor.', en: 'In the browser the books stay on your computer and are only read. Chromium browsers (Edge, Chrome) remember the folder and ask for permission once after a restart; Firefox and Safari need the folder again after every restart. Word and RTF files are left out in the browser.' })) : null,
+        // calibre libraries and formats read through an installed calibre (calibre-settings.js)
+        ...(has('calibre') ? calibreSettingsRows({ api, note, groupTitle, keep }) : []),
         ...(has('webCovers') ? coverRows() : []),
         // the order in the shelves, the case "Gelesen", the reading goal, duplicate books (shelf-settings.js)
         ...shelfSettingsRows({ cur: () => s, set, toggle, groupTitle, note, debounced, ctx }),
@@ -373,12 +376,14 @@ export async function mount(container, ctx, params = {}) {
       for (const row of legacyRows) row.classList.toggle('hidden', !show);
     };
 
+    let speakerRow = null;
     const fillVoices = async (wrap, lang, label, settingKey, missing) => {
       let voices = [];
       const client = await getTts();
       try { voices = (await client?.voices(lang)) || []; } catch (e) { console.warn('[settings] tts voices', lang, e); }
       if (!wrap.isConnected) return;
       clear(wrap);
+      if (lang === 'de' && speakerRow) { speakerRow.remove(); speakerRow = null; }
       if (!voices.length) { wrap.append(h('label', label), h('div.ctl', h('span.small.muted', missing))); return; }
       const current = voices.some((v) => v.id === s.tts?.[settingKey]) ? s.tts[settingKey] : voices[0].id;
       const sel = h('select.input', { 'aria-label': label, onchange: async () => { await set({ tts: { [settingKey]: sel.value } }); if (lang === 'de') { syncLegacy(sel.value); fillVoices(wrap, lang, label, settingKey, missing); } } },
@@ -424,7 +429,8 @@ export async function mount(container, ctx, params = {}) {
         const spk = h('select.input', { 'aria-label': tr({ de: 'Stimmung', en: 'Mood' }), onchange: () => set({ tts: { germanSpeaker: spk.value } }) },
           voice.speakers.map((x) => h('option', { value: x }, x)));
         spk.value = cur;
-        wrap.after(h('div.setting', h('label', tr({ de: 'Stimmung', en: 'Mood' })), h('div.ctl', spk)));
+        speakerRow = h('div.setting', h('label', tr({ de: 'Stimmung', en: 'Mood' })), h('div.ctl', spk));
+        wrap.after(speakerRow);
       }
       if (lang === 'de') syncLegacy(current);
     };

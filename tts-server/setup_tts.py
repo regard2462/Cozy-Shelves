@@ -81,9 +81,9 @@ def main():
 
         tv, tav, cuda = torch_versions()
         say("\n[3/4] PyTorch %s / torchaudio %s installiert, CUDA verfügbar: %s" % (tv, tav, cuda))
-        want_cuda = not args.cpu and platform.system() == "Windows" and not cuda
-        if want_cuda and not has_nvidia():
-            say("Hinweis: nvidia-smi meldet keine GPU – die CUDA-Version wird trotzdem versucht (Treiber ggf. aktualisieren).")
+        want_cuda = not args.cpu and not cuda and has_nvidia()
+        if not args.cpu and not cuda and not has_nvidia():
+            say("Hinweis: nvidia-smi meldet keine NVIDIA-GPU – überspringe CUDA-Build.")
         if want_cuda and tv and tav:
             ok = None
             for idx in CUDA_INDEXES:
@@ -91,13 +91,14 @@ def main():
                 rc, _ = run([PY, "-m", "pip", "install", "--force-reinstall", "--no-deps", "torch==" + tv, "torchaudio==" + tav,
                              "--index-url", "https://download.pytorch.org/whl/" + idx], check=False)
                 if rc == 0:
-                    ok = idx
-                    break
+                    tv, tav, cuda = torch_versions()
+                    if cuda:
+                        ok = idx
+                        break
             if ok:
-                tv, tav, cuda = torch_versions()
                 say("  PyTorch %s (%s) installiert, CUDA verfügbar: %s" % (tv, ok, cuda))
             else:
-                say("WARNUNG: Es konnte keine CUDA-Version von PyTorch installiert werden – die Sprachausgabe läuft auf der CPU (langsam).")
+                say("WARNUNG: Es konnte keine lauffähige CUDA-Version von PyTorch installiert werden – die Sprachausgabe läuft auf der CPU (langsam).")
         if not cuda:
             say("Hinweis: Ohne CUDA-GPU ist die Synthese sehr langsam (mehrere Sekunden pro Satz).")
     else:
@@ -105,13 +106,14 @@ def main():
 
     say("\n[4/4] Lade Modelle von huggingface.co herunter und teste die Synthese (ca. 3–5 GB, einmalig) …")
     server = os.path.join(HERE, "server.py")
-    run([PY, server, "--selftest", "--model", "turbo"])
+    dev_args = ["--device", "cpu"] if args.cpu else []
     if not args.turbo_only:
         say("\n  Erzeuge Standard-Referenzstimme (voices/default_de.wav) mit dem v0.1-Modell …")
-        rc, _ = run([PY, server, "--make-default-prompt"], check=False)
+        rc, _ = run([PY, server, "--make-default-prompt"] + dev_args, check=False)
         if rc != 0:
             say("WARNUNG: Referenzstimme konnte nicht erzeugt werden. Falls das Turbo-Modell keine eingebaute Stimme hat,")
             say("         bitte in den Cozy-Shelves-Einstellungen eine eigene WAV-Aufnahme (5–20 s) als Stimme wählen.")
+    run([PY, server, "--selftest", "--model", "turbo"] + dev_args)
 
     say("\nFERTIG in %.0f s. Die deutsche Sprachausgabe ist eingerichtet – Cozy Shelves kann jetzt vorlesen." % (time.time() - t0))
     return 0

@@ -7,11 +7,14 @@
 import { h } from '../../core/dom.js';
 import { bus } from '../../core/bus.js';
 import { isPanelOpen } from '../panels.js';
+import { literalNeedle, literalMatches } from './hit-literal.js';
 import { domPieces } from '../../search/dom-text.js';
 import { cleanText, pieceAt, parseQuery, findMatches } from '../../../../electron/search/textnorm.js';
 
 const SVGNS = 'http://www.w3.org/2000/svg';
 const NEAR_SECTIONS = 3;   // a chunk may sit a section further when the reader cut the book differently
+// The reader's own search (sidebar.js) hits come as { q, literal: true, loc: { p }, nth }: marked as a substring (hit-literal.js).
+const parseHitQuery = (hit) => (hit.literal ? { text: String(hit.q || '').trim(), literal: literalNeedle(hit.q), items: [] } : parseQuery(hit.q));
 /** the magnifier of the reader's button "In allen Büchern suchen" */
 export const SEARCH_ICON = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg>';
 
@@ -35,7 +38,7 @@ function drawMark(rects, { night = false, current = false } = {}) {
 export function createSearchHit(R) {
   const { T } = R;
   let hit = R.params?.hit || null;
-  let query = hit ? parseQuery(hit.q) : null;
+  let query = hit ? parseHitQuery(hit) : null;
   let peek = !!hit;          // the book's reading position is kept while the reader only shows the hit
   let settling = !!hit;      // the reader is still on its way to the hit
   let landing = null;        // the page (PDF) or location (flowing book) the hit was shown on
@@ -62,7 +65,7 @@ export function createSearchHit(R) {
     const dt = domPieces(root);
     const cl = cleanText(dt.pieces, { map: true });
     const out = [];
-    for (const m of findMatches(cl.text, query)) {
+    for (const m of (query.literal != null ? literalMatches(cl.text, query.literal) : findMatches(cl.text, query))) {
       const [ps, os] = pieceAt(cl.starts, cl.src[m.a]);
       const [pe, oe] = pieceAt(cl.starts, cl.src[m.b - 1]);
       const a = dt.pieces[ps], b = dt.pieces[pe];
@@ -95,7 +98,7 @@ export function createSearchHit(R) {
     const marks = matchesIn(root, doc);
     // the hit itself: the first mark on the page of a PDF hit, the chosen place in a flowing book
     let cur = -1;
-    if (R.isFixed && hit?.loc?.p === index) cur = 0;
+    if (R.isFixed && hit?.loc?.p === index) cur = hit.nth < marks.length ? hit.nth || 0 : 0;
     else if (target && target.index === index) cur = marks.findIndex((m) => m.raw === target.raw);
     const keys = [];
     marks.forEach((m, i) => {
@@ -137,6 +140,7 @@ export function createSearchHit(R) {
   async function goToHit() {
     if (!hit || !R.view) return;
     const loc = hit.loc || {};
+    if (R.tvs?.active && loc.p != null) return goToHitInTextView(loc.p);
     if (R.isFixed) {
       const p = loc.p ?? 0;
       if ((R.loc?.section?.current ?? -1) !== p) await R.goTo(p);
@@ -173,6 +177,27 @@ export function createSearchHit(R) {
     }
   }
 
+  /** The text view of a PDF: its sections are runs of pages. The hit is the nth mark that lies on page `p`. */
+  async function goToHitInTextView(p) {
+    const tv = R.tvs.view;
+    await R.goTo(p);
+    await waitFor(() => contents().some((c) => c.doc?.body));
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const onPage = [];
+    for (const c of contents()) {
+      if (!c.doc?.body) continue;
+      for (const m of matchesIn(c.doc.body, c.doc)) if (tv.pagesOf(m.range, c.index)[0] === p) onPage.push({ index: c.index, m });
+    }
+    const pick = onPage[hit.nth] || onPage[0];
+    if (pick) {
+      target = { index: pick.index, raw: pick.m.raw };
+      try { await R.view.goTo(R.view.getCFI(pick.index, pick.m.range)); } catch (e) { console.warn('[reader] going to the hit failed', e); }
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    }
+    landing = R.loc?.location?.current ?? null;
+    redrawAll();
+  }
+
   async function afterOpen() {
     if (!hit) return;
     try { await goToHit(); } catch (e) { console.warn('[reader] hit', e); }
@@ -183,7 +208,7 @@ export function createSearchHit(R) {
   /** A hit chosen in the search panel while this book is open (the panel was opened from the reader). */
   async function goto(next) {
     if (destroyed || !next) return;
-    hit = next; query = parseQuery(next.q); target = null;
+    hit = next; query = parseHitQuery(next); target = null;
     showChip();
     settling = true;
     try { await goToHit(); } catch {}
@@ -191,11 +216,11 @@ export function createSearchHit(R) {
     redrawAll();
   }
 
-  function clear() {
+  function clear(opts) {
     query = null; hit = null; target = null;
     for (const doc of [...drawn.keys()]) undraw(doc);
     showChip();
-    R.els?.root?.focus?.();
+    if (!opts?.keepFocus) R.els?.root?.focus?.();
   }
 
   /** Back to the result list: it lies under the reader when the reader came from it, else it opens again. */

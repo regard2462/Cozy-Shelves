@@ -146,7 +146,9 @@ export class Actions {
     const c = document.createElement('canvas'); c.width = c.height = 256; const ctx = c.getContext('2d');
     for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) { ctx.fillStyle = (x + y) % 2 ? '#8b5a2b' : '#e8d3a6'; ctx.fillRect(x * 32, y * 32, 32, 32); }
     const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
-    const board = new THREE.Mesh(boxGeo(0.42, 0.02, 0.42), [M.wood('walnut'), M.wood('walnut'), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.5 }), M.wood('walnut'), M.wood('walnut'), M.wood('walnut')]); board.position.y = 0.01; board.castShadow = true; board.receiveShadow = true; g.add(board);
+    const topMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.5 });
+    topMat.userData.disposable = true;
+    const board = new THREE.Mesh(boxGeo(0.42, 0.02, 0.42), [M.wood('walnut'), M.wood('walnut'), topMat, M.wood('walnut'), M.wood('walnut'), M.wood('walnut')]); board.position.y = 0.01; board.castShadow = true; board.receiveShadow = true; g.add(board);
     const white = M.plain(0xf0e6d0, { roughness: 0.4 }), black = M.plain(0x2a2320, { roughness: 0.4 });
     const rnd = seeded(5);
     const sq = 0.36 / 8;
@@ -385,7 +387,14 @@ export class Actions {
     else if (e && !e.hidden) {
       w.books.setHidden(id, true);
       const mesh = makeBookMesh(book, null, [e.w, e.h, e.d], { standing: true });
-      loadCover(hasCoverImage(book) ? w.opts.coverUrl?.(id) : null).then((tex) => { if (tex && mesh.material[1]) { mesh.material[1] = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.55 }); mesh.material.needsUpdate = true; } });
+      loadCover(hasCoverImage(book) ? w.opts.coverUrl?.(id) : null).then((tex) => {
+        if (!tex || !mesh.parent || !Array.isArray(mesh.material) || mesh.material[1]?.map === tex) return;
+        const old = mesh.material[1];
+        const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.55 });
+        mat.userData.disposable = true; mat.userData.keepMap = true;
+        mesh.material[1] = mat;
+        if (old?.userData?.disposable && old !== mesh.material[0]) { if (!old.userData.keepMap) old.map?.dispose(); old.dispose(); }
+      });
       mesh.position.copy(e.pos); mesh.quaternion.copy(e.quat);
       w.dynamic.add(mesh);
       const cam = w.camera;
@@ -551,7 +560,14 @@ export class Actions {
       if (!tb) {
         const h = bookHeight(book), wd = spineWidth(book), d = 0.17;
         const mesh = makeBookMesh(book, null, [wd, h, d], { standing: false });
-        loadCover(hasCoverImage(book) ? w.opts.coverUrl?.(id) : null).then((tex) => { if (tex && !tb.open) { mesh.material[1] = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.55 }); mesh.material.needsUpdate = true; } });
+        loadCover(hasCoverImage(book) ? w.opts.coverUrl?.(id) : null).then((tex) => {
+          if (!tex || !mesh.parent || tb.open || !Array.isArray(mesh.material) || mesh.material[1]?.map === tex) return;
+          const old = mesh.material[1];
+          const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.55 });
+          mat.userData.disposable = true; mat.userData.keepMap = true;
+          mesh.material[1] = mat;
+          if (old?.userData?.disposable && old !== mesh.material[0]) { if (!old.userData.keepMap) old.map?.dispose(); old.dispose(); }
+        });
         mesh.userData.tableBook = id; mesh.traverse((o) => { o.userData.tableBook = id; });
         tb = { mesh, open: false, book, seatId: this.seatedId, thickness: wd };
         this.tableBooks.set(id, tb); w.dynamic.add(mesh);

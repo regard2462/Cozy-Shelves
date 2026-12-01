@@ -20,6 +20,9 @@ const PENDING_SHELF = 'Neuzugänge';
 const PUBLIC_FIELDS = ['id', 'path', 'relPath', 'folder', 'folderMode', 'format', 'size', 'mtime', 'title', 'author', 'language', 'isbn', 'publisher', 'year', 'subjects', 'description', 'department', 'departmentId', 'departmentEn', 'departmentKey', 'shelf', 'shelfKey', 'departmentSource', 'mustRead', 'hasCover', 'coverColor', 'coverGenerated', 'coverWeak', 'coverSource', 'coverWeb', 'coverChoice', 'coverVersion', 'pageCount', 'lastLocation', 'progress', 'lastRead', 'addedAt', 'bookmarks', 'annotations', 'readingSeconds', 'timesOpened', 'borrowed', 'borrowedAt', 'missing', 'indexed', 'indexError', 'isChess', 'positions', 'currentPageText'];
 // metadata from the book catalogues (web-covers.js): the series and the volume in it, and where filled-in fields came from
 PUBLIC_FIELDS.push('series', 'seriesIndex', 'metaWeb');
+// calibre libraries and formats read through calibre (calibre.js, calibre-tools.js): the other formats of the book, the format a
+// converted file really has, the calibre number, and whether a shelf holds the volumes of one series in their order
+PUBLIC_FIELDS.push('altFormats', 'sourceFormat', 'calibreId', 'shelfKind');
 /** Fields of the shelves (0.7): read by hand or not, the series, when the file arrived (reading-log.js, shelf-order.js). */
 const SHELF_FIELDS = ['finishedAt', 'readMark', 'series', 'seriesIndex', 'born'];
 /** What a book that moved (same content, another path) takes over from its old record (library.js inheritFromMissing). */
@@ -224,6 +227,8 @@ function computeDepartments(books, titleOf = () => '') {
     if (!d.shelves.has(sh)) d.shelves.set(sh, neutral ? { name: d.name, key: '', neutral: true, bookIds: [] } : { name: sh, key: b.shelfKey || sh, bookIds: [] });
     const shelfRec = d.shelves.get(sh);
     if (!neutral && b.shelfKey && (!shelfRec.key || shelfRec.key === sh)) shelfRec.key = b.shelfKey;
+    // the volumes of a series stand in their order on such a shelf (app/src/world/shelf-arrange.js)
+    if (b.shelfKind === 'series') shelfRec.seriesShelf = true;
     shelfRec.bookIds.push(b.id);
   }
   const title = (id) => titleOf(id) || '';

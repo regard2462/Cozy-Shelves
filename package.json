@@ -1,7 +1,7 @@
 {
   "name": "cozy-shelves",
   "productName": "Cozy Shelves",
-  "version": "0.10.4",
+  "version": "0.10.5",
   "description": "A walkable 3D library for the books on your own computer, with newspapers, podcasts, a media library and more.",
   "main": "electron/main.js",
   "author": "Cozy Shelves contributors",
@@ -17,7 +17,7 @@
     "dist:linux": "npm run build && node build/package-linux.js",
     "dist:mac": "npm run build && node build/package-mac.js",
     "test:shot": "node build/screenshot.js",
-    "test": "node electron/catalog/test-catalog.js && node electron/test-data-folder.js && node electron/test-settings.js && node electron/feeds/test-feeds.js && node electron/library/test-library.js && node electron/library/test-shelves.js && node electron/library/test-covers.js && node electron/audiobooks/test-audiobooks.js && node electron/mediathek/test-mediathek.js && node app/src/ui/computer/games/__tests__/run.js && node electron/tts/test-tts.js && node electron/test-permissions.js && node electron/test-pad-input.js && node electron/search/test-fulltext.js && node app/src/ui/reader/__tests__/run.js && node app/src/ui/__tests__/run.js && node build/test-package.js && node build/floor-art-check.js && node build/world-geometry-check.js && node build/steps-check.js && npm run check:privacy",
+    "test": "node electron/catalog/test-catalog.js && node electron/catalog/test-opds.js && node electron/test-data-folder.js && node electron/test-settings.js && node electron/feeds/test-feeds.js && node electron/library/test-library.js && node electron/library/test-shelves.js && node electron/library/test-covers.js && node electron/library/test-calibre.js && node electron/audiobooks/test-audiobooks.js && node electron/mediathek/test-mediathek.js && node app/src/ui/computer/games/__tests__/run.js && node electron/tts/test-tts.js && node electron/test-permissions.js && node electron/test-net-util.js && node electron/test-pad-input.js && node electron/search/test-fulltext.js && node app/src/ui/reader/__tests__/run.js && node app/src/ui/__tests__/run.js && node build/test-package.js && node build/floor-art-check.js && node build/world-geometry-check.js && node build/steps-check.js && npm run check:privacy",
     "test:world": "node build/screenshot.js world-check",
     "test:flow": "node build/screenshot.js flow-check",
     "test:stress": "node build/screenshot.js stress-check",

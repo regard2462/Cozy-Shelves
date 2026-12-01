@@ -12,6 +12,9 @@
 //   'browser:appendChapter' ({ target:{path}|{title}, chapter, images }) → { path, bookId, chapters, created }
 //   'browser:pdf' ({ wcId }|{ article }) → { path, bookId }
 //   'browser:blocked' (wcId)       → number of blocked requests on the current page
+//   'browser:offline:save' (article + key) → { at, bytes }   (offline copy of a reading-list article, images inlined)
+//   'browser:offline:get' (url)    → the stored article or null;  'browser:offline:list' → [{ url, at, bytes, title }]
+//   'browser:offline:delete' (url) → true when a copy was removed
 //   events: 'browser:key' {id, key, code, ctrl, shift, alt, meta}, 'browser:download' {id, url, filename, mime, size},
 //           'browser:blocked' {id, count}; 'browser:popup' {id, url, disposition} comes from main.js (hardenWebviews).
 //
@@ -26,7 +29,9 @@ const path = require('path');
 const crypto = require('crypto');
 const { Store } = require('../store');
 const C = require('../feeds/common');
+const { ORDER, hook } = require('../shutdown');
 const blocklist = require('./blocklist');
+const { createOfflineStore, MAX_ARTICLE_BYTES: OFFLINE_ARTICLE_BYTES } = require('./offline');
 const { buildEpub, appendChapters, readEpubSummary } = require('../catalog/epub');
 const { libraryFolder, sanitizeName, libraryIdFor } = require('../catalog/download');
 
@@ -69,7 +74,7 @@ function register(ctx) {
 
   // ---- data file (history, reading list, bookmarks, tabs) -------------------------------------------------
   const data = new Store(path.join(app.getPath('userData'), 'browser-data.json'), DATA_DEFAULTS);
-  app.on('before-quit', () => { try { data.flush(); } catch {} });
+  hook(ctx.onShutdown, app)('browser:data', () => data.flush(), { order: ORDER.FLUSH });
 
   ipcMain.handle('browser:data:get', () => data.get());
   ipcMain.handle('browser:data:set', (e, patch) => {
@@ -81,7 +86,39 @@ function register(ctx) {
       else next[key] = cleanList(patch[key], LIMITS[key]);
     }
     if (Object.keys(next).length) data.set(next);
+    // a reading-list entry that is gone takes its offline copy with it (also when the list was cut at its limit)
+    if (next.readingList) { try { offline.keepOnly(next.readingList.map((x) => x.url)); } catch (e) { console.warn('[browser] offline cleanup', e.message); } }
     return true;
+  });
+
+  // ---- offline copies of reading-list articles ---------------------------------------------------------------
+  const offline = createOfflineStore({ userData: app.getPath('userData'), isInside: ctx.isInside });
+  ipcMain.handle('browser:offline:list', () => { try { return offline.list(); } catch { return []; } });
+  ipcMain.handle('browser:offline:get', (e, url) => { try { return isWeb(url) ? offline.get(String(url)) : null; } catch { return null; } });
+  ipcMain.handle('browser:offline:delete', (e, url) => { try { return isWeb(url) ? offline.remove(String(url)) : false; } catch { return false; } });
+  ipcMain.handle('browser:offline:save', async (e, raw) => {
+    const a = cleanArticle(raw);
+    const key = isWeb(raw?.key) ? String(raw.key) : a.url;
+    let { html, resources } = await embedImages(a.html, a.url);
+    const text = str(raw?.text, 400000);
+    // images become data URLs as long as the article stays under the size cap; later ones are dropped
+    let budget = OFFLINE_ARTICLE_BYTES - 4096 - text.length - Buffer.byteLength(html);
+    const byName = new Map(resources.map((r) => [r.name, r]));
+    const doc = C.parseHtml(`<div>${html}</div>`);
+    const root = doc.body.firstElementChild;
+    for (const img of [...root.querySelectorAll('img')]) {
+      const r = byName.get(img.getAttribute('src'));
+      const cost = r ? Math.ceil(r.data.length / 3) * 4 + r.mime.length + 16 : 0;
+      if (!r || cost > budget) { img.remove(); continue; }
+      budget -= cost;
+      img.setAttribute('src', `data:${r.mime};base64,${r.data.toString('base64')}`);
+    }
+    html = root.innerHTML;
+    const words = text ? text.split(' ').length : 0;
+    return offline.save({
+      url: key, title: a.title, byline: a.byline, site: a.site, lang: a.lang, excerpt: a.excerpt, published: str(raw?.published, 60),
+      html, text, words, minutes: Math.max(1, Math.round(words / 220)),
+    });
   });
 
   // ---- rules --------------------------------------------------------------------------------------------------
@@ -327,29 +364,36 @@ table { border-collapse: collapse; font-size: 10.5pt; } td, th { border: 0.5pt s
     const byUrl = new Map();
     let total = 0;
     const limit = C.pLimit(4);
-    await Promise.all(imgs.map((img) => limit(async () => {
+    const fetchOne = (src) => {
+      if (byUrl.has(src)) return byUrl.get(src);
+      const p = limit(async () => {
+        // the referrer goes in as fetch option: a "Referer" header makes Chromium refuse the request
+        const r = await ses.fetch(src, { referrer: pageUrl, headers: { Accept: 'image/avif,image/webp,image/png,image/jpeg,image/*;q=0.8' }, signal: AbortSignal.timeout(15000) });
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        const type = (r.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+        const ext = IMAGE_TYPES[type];
+        if (!ext) throw new Error('kein Bild');
+        const cl = Number(r.headers.get('content-length')) || 0;
+        if (cl > MAX_IMAGE_BYTES || total + cl > MAX_IMAGES_TOTAL) { try { await r.body?.cancel?.(); } catch {} throw new Error('zu groß'); }
+        const buf = Buffer.from(await r.arrayBuffer());
+        if (buf.length > MAX_IMAGE_BYTES || total + buf.length > MAX_IMAGES_TOTAL) throw new Error('zu groß');
+        total += buf.length;
+        const res = { name: `img/${C.sha1(src).slice(0, 16)}.${ext}`, data: buf, mime: type === 'image/jpg' ? 'image/jpeg' : type };
+        resources.push(res);
+        return res;
+      });
+      byUrl.set(src, p);
+      return p;
+    };
+    await Promise.all(imgs.map(async (img) => {
       const src = originalImageUrl(img.getAttribute('src'));
       if (!src) { img.remove(); return; }
       try {
-        let res = byUrl.get(src);
-        if (!res) {
-          // the referrer goes in as fetch option: a "Referer" header makes Chromium refuse the request
-          const r = await ses.fetch(src, { referrer: pageUrl, headers: { Accept: 'image/avif,image/webp,image/png,image/jpeg,image/*;q=0.8' }, signal: AbortSignal.timeout(15000) });
-          if (!r.ok) throw new Error('HTTP ' + r.status);
-          const type = (r.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
-          const ext = IMAGE_TYPES[type];
-          if (!ext) throw new Error('kein Bild');
-          const buf = Buffer.from(await r.arrayBuffer());
-          if (buf.length > MAX_IMAGE_BYTES || total + buf.length > MAX_IMAGES_TOTAL) throw new Error('zu groß');
-          total += buf.length;
-          res = { name: `img/${C.sha1(src).slice(0, 16)}.${ext}`, data: buf, mime: type === 'image/jpg' ? 'image/jpeg' : type };
-          byUrl.set(src, res);
-          resources.push(res);
-        }
+        const res = await fetchOne(src);
         img.setAttribute('src', res.name);
         img.removeAttribute('loading');
       } catch { img.remove(); }
-    })));
+    }));
     return { html: root.innerHTML, resources };
   }
 

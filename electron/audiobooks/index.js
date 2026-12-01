@@ -3,12 +3,15 @@
 // api.invoke('audiobooks:…') and api.on('audiobooks:…'):
 //   state() → { folders, books, scan }   book(id) → the record with tracks and chapters
 //   addFolder() (system dialog) · removeFolder(path) · rescan() · progress(id, patch) · trackDuration(id, i, s)
+//   bookmarkAdd(id, { track, offset, position, note }) · bookmarkRemove(id, markId) · bookmarkNote(id, markId, note)
 //   reveal(id) (the folder in Explorer)
-// Events: 'audiobooks:update' (state), 'audiobooks:scan' (progress of a scan), 'audiobooks:progress' ({ id, progress }).
+// Events: 'audiobooks:update' (state), 'audiobooks:scan' (progress of a scan), 'audiobooks:progress' ({ id, progress }),
+// 'audiobooks:bookmarks' ({ id, bookmarks }).
 // COZYSHELVES_AUDIOBOOKS=<folder>[;<folder>] fills an empty list of audiobook folders (test runs, like COZYSHELVES_BOOKS).
 const fs = require('fs');
 const path = require('path');
 const { AudiobookLibrary } = require('./library');
+const { ORDER, hook } = require('../shutdown');
 
 let lib = null;
 
@@ -38,7 +41,7 @@ function makeThumbs(buf, base) {
   return out;
 }
 
-function register({ ipcMain, app, settings, broadcast, dialog, allowedRoots, getMainWindow }) {
+function register({ ipcMain, app, settings, broadcast, dialog, allowedRoots, getMainWindow, onShutdown }) {
   const folders = () => { const a = settings.get('audiobooks'); return Array.isArray(a?.folders) ? a.folders.filter((f) => f && typeof f.path === 'string' && f.path) : []; };
   // test runs: COZYSHELVES_AUDIOBOOKS fills an empty list
   if (process.env.COZYSHELVES_AUDIOBOOKS && !folders().length) {
@@ -79,13 +82,16 @@ function register({ ipcMain, app, settings, broadcast, dialog, allowedRoots, get
   ipcMain.handle('audiobooks:removeFolder', (e, p) => setFolders(folders().filter((f) => f.path !== p)));
   ipcMain.handle('audiobooks:rescan', () => { lib.scan(); return true; });
   ipcMain.handle('audiobooks:progress', (e, id, patch) => lib.setProgress(String(id || ''), patch || {}));
+  ipcMain.handle('audiobooks:bookmarkAdd', (e, id, mark) => lib.addBookmark(String(id || ''), mark || {}));
+  ipcMain.handle('audiobooks:bookmarkRemove', (e, id, markId) => lib.removeBookmark(String(id || ''), String(markId || '')));
+  ipcMain.handle('audiobooks:bookmarkNote', (e, id, markId, note) => lib.setBookmarkNote(String(id || ''), String(markId || ''), note));
   ipcMain.handle('audiobooks:trackDuration', (e, id, index, seconds) => lib.setTrackDuration(String(id || ''), index | 0, Number(seconds)));
   ipcMain.handle('audiobooks:reveal', (e, id) => {
     const b = lib.byId.get(String(id || ''));
     if (b && !process.env.COZYSHELVES_HIDDEN) require('electron').shell.showItemInFolder(b.kind === 'file' ? b.path : (b.tracks[0]?.path || b.path));
     return !!b;
   });
-  app.on('before-quit', () => { try { lib.dispose(); } catch {} });
+  hook(onShutdown, app)('audiobooks', () => lib.dispose(), { order: ORDER.WORK });
   // after the first frames of the world (the book folders start at 0.8 s)
   setTimeout(() => lib.scan(), 1500);
 }

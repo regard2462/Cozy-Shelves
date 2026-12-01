@@ -79,22 +79,12 @@ export class MobileTier {
     // the things to leave out, each with its bounds and the zones they touch: the garden's parts (outside), the
     // furniture's placements, the batches and the shelves' parts (by where they stand)
     this.items = [];
-    const add = (obj, garden = false) => {
-      obj.updateMatrixWorld(true);
-      const box = new THREE.Box3().setFromObject(obj, true);
-      if (box.isEmpty()) return;
-      const s = box.getBoundingSphere(new THREE.Sphere()); s.radius += 0.2;
-      let zones = 0;
-      if (garden) zones = 1 << OUT;
-      else for (const z of [box.min.z - 0.2, s.center.z, box.max.z + 0.2]) zones |= 1 << zoneAt(z);
-      if (!garden && (box.max.z > HOUSE.front)) zones |= 1 << OUT;
-      this.items.push({ obj, sphere: s, zones });
-    };
     const garden = w.env?.scenery;
-    if (garden) for (const c of garden.children) if (!c.isBatchedMesh) add(c, true);
+    if (garden) for (const c of garden.children) if (!c.isBatchedMesh) this.#addItem(c, true);
     for (const c of w.static.children) {
-      if (c.userData.batch || c === w.shelfGroup) { for (const k of c.children) add(k); continue; }
-      add(c);
+      if (c === w.shelfGroup) { for (const k of c.children) this.#addItem(k, false, true); continue; }
+      if (c.userData.batch) { for (const k of c.children) this.#addItem(k); continue; }
+      this.#addItem(c);
     }
     // the trees: one sphere per tree (its near template's bounds in the tree's matrix), culled here
     this.trees = [];
@@ -118,6 +108,25 @@ export class MobileTier {
     const prog = (item) => props.get(item.material)?.currentProgram?.id ?? 0;
     r.setOpaqueSort((a, b) => (a.groupOrder - b.groupOrder) || (a.renderOrder - b.renderOrder) || (prog(a) - prog(b)) || (a.material.id - b.material.id) || (a.z - b.z) || (a.id - b.id));
     this.sorting = true;
+  }
+
+  #addItem(obj, garden = false, shelf = false) {
+    obj.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(obj, true);
+    if (box.isEmpty()) return;
+    const s = box.getBoundingSphere(new THREE.Sphere()); s.radius += 0.2;
+    let zones = 0;
+    if (garden) zones = 1 << OUT;
+    else for (const z of [box.min.z - 0.2, s.center.z, box.max.z + 0.2]) zones |= 1 << zoneAt(z);
+    if (!garden && (box.max.z > HOUSE.front)) zones |= 1 << OUT;
+    this.items.push({ obj, sphere: s, zones, shelf });
+  }
+
+  /** After the shelves were built anew (world.refreshShelves, relabel): only their parts change in the list. */
+  refreshShelves() {
+    if (!this.on || !this.items) return;
+    this.items = this.items.filter((it) => !it.shelf);
+    for (const k of this.world.shelfGroup?.children || []) this.#addItem(k, false, true);
   }
 
   /** Everything back as 'low' has it. */

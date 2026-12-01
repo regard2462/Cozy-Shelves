@@ -34,7 +34,7 @@ export function createEnginePlay(container, ctx) {
   const root = h('div.chess-play', h('div.chess-play-boardwrap', boardHost, lock), side);
   container.appendChild(root);
 
-  let board = null, eng = null, acquired = false, unsub = null;
+  let board = null, eng = null, acquired = false, acquireP = null, unsub = null;
   let my = 'white', strength = 2, showEval = true;
   let token = 0, moveToken = 0, over = false, suppress = false, destroyed = false, engineReady = false;
 
@@ -69,9 +69,18 @@ export function createEnginePlay(container, ctx) {
   async function ensureEngine() {
     if (eng || destroyed) return eng;
     statusEl.textContent = tr({ de: 'Stockfish wird geladen …', en: 'Loading Stockfish …' });
-    try { eng = await acquireEngine(); acquired = true; engineReady = true; }
-    catch (e) { eng = null; statusEl.textContent = tr({ de: 'Stockfish nicht verfügbar: ', en: 'Stockfish unavailable: ' }) + (e?.message || e); }
-    return eng;
+    if (!acquireP) {
+      acquireP = acquireEngine().then((e) => {
+        if (destroyed) { try { releaseEngine(); } catch {} return null; }
+        eng = e; acquired = true; engineReady = true;
+        return e;
+      }).catch((e) => {
+        eng = null;
+        if (!destroyed) statusEl.textContent = tr({ de: 'Stockfish nicht verfügbar: ', en: 'Stockfish unavailable: ' }) + (e?.message || e);
+        return null;
+      }).finally(() => { acquireP = null; });
+    }
+    return acquireP;
   }
   async function applyStrength() {
     const s = STRENGTHS[strength];
@@ -190,10 +199,11 @@ export function createEnginePlay(container, ctx) {
   async function hint() {
     if (!eng || over || !board) return;
     if (board.turn() === engineColour) return;
+    const myToken = token, mt = moveToken;
     statusEl.textContent = tr({ de: 'Suche einen guten Zug für dich …', en: 'Looking for a good move for you …' });
     try {
       const uci = await eng.bestMove(board.getFen(), { movetime: 600 });
-      if (destroyed || !uci) return;
+      if (destroyed || over || myToken !== token || mt !== moveToken || !uci) return;
       board.setShapes([{ orig: uci.slice(0, 2), dest: uci.slice(2, 4), brush: 'green' }]);
       statusEl.textContent = tr({ de: 'Tipp: {a} nach {b}', en: 'Hint: {a} – {b}' }, { a: uci.slice(0, 2), b: uci.slice(2, 4) });
     } catch { /* ignore */ }

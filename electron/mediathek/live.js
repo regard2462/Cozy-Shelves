@@ -9,6 +9,7 @@
 'use strict';
 const path = require('path');
 const fs = require('fs');
+const { withDeadline } = require('../net-util');
 
 const ZAPP = 'https://api.zapp.mediathekview.de/v1';
 const DW_NOW = 'https://www.dw.com/graph-api/en/livestream/english';
@@ -20,9 +21,10 @@ const STREAM_TTL = 60e3;      // a looked-up address is used for a minute
 const validStream = (u) => /^https:\/\/[^\s"']+\.m3u8(\?[^\s"']*)?$/i.test(String(u || ''));
 const ENT = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
 /** Programme texts of the Zapp backend carry HTML (<b>, <br/>, entities): plain text with line breaks. */
+const safeChar = (n, all) => (Number.isFinite(n) && n >= 0 && n <= 0x10ffff ? String.fromCodePoint(n) : all);
 const plain = (s) => String(s || '')
   .replace(/<br\s*\/?>/gi, '\n').replace(/<\/p>/gi, '\n').replace(/<[^>]+>/g, '')
-  .replace(/&(#x[0-9a-f]+|#\d+|\w+);/gi, (a, e) => (e[0] === '#' ? String.fromCodePoint(e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10)) : ENT[e.toLowerCase()] ?? a))
+  .replace(/&(#x[0-9a-f]+|#\d+|\w+);/gi, (a, e) => (e[0] === '#' ? safeChar(e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10), a) : ENT[e.toLowerCase()] ?? a))
   .replace(/[ \t]+/g, ' ').replace(/ *\n */g, '\n').replace(/\n{3,}/g, '\n\n').trim();
 
 /** { url, path } of a JSON document of the broadcaster that names the stream ("data.items.0.src"). */
@@ -52,13 +54,11 @@ function createLive({ fetch, onStreams, now = Date.now, timeout = 8000 } = {}) {
   if (onStreams) onStreams(channels);
 
   async function getJson(url) {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(new Error('timeout')), timeout);
-    try {
-      const res = await fetch(url, { headers: { 'User-Agent': UA, Accept: 'application/json' }, signal: ctrl.signal });
+    return withDeadline(timeout, async (signal) => {
+      const res = await fetch(url, { headers: { 'User-Agent': UA, Accept: 'application/json' }, signal });
       if (!res.ok) throw new Error('HTTP ' + res.status);
       return await res.json();
-    } finally { clearTimeout(timer); }
+    });
   }
 
   function refresh() {

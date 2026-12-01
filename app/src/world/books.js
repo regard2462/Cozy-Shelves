@@ -346,6 +346,28 @@ const _m = new THREE.Matrix4(), _mi = new THREE.Matrix4(), _v = new THREE.Vector
 const _X = new THREE.Vector3(), _Y = new THREE.Vector3(), _Z = new THREE.Vector3(), _col = new THREE.Color();
 const smooth = (x) => x * x * (3 - 2 * x);
 
+const SPHERE_MARGIN = 0.1, BLOCK_CASES = 2, BLOCK_REACH = 9;
+/**
+ * The cases of the shelves in blocks of neighbours: a block holds up to two cases of one wall within nine metres of its
+ * first case. Fewer, tighter meshes than one per case (a draw call each, also in the shadow passes) and still small
+ * enough for the camera to leave most of them out. Returns Map(case id → block number).
+ */
+function caseBlocks(items) {
+  const cases = [...new Map(items.map((e) => [e.bc.id, e.bc])).values()];
+  // along each wall (the axis the wall's cases spread over more), so neighbours follow each other
+  const spread = new Map();
+  for (const bc of cases) { const s = spread.get(bc.wall) || { x0: Infinity, x1: -Infinity, z0: Infinity, z1: -Infinity }; s.x0 = Math.min(s.x0, bc.x); s.x1 = Math.max(s.x1, bc.x); s.z0 = Math.min(s.z0, bc.z); s.z1 = Math.max(s.z1, bc.z); spread.set(bc.wall, s); }
+  const along = (bc) => { const s = spread.get(bc.wall); return s.x1 - s.x0 >= s.z1 - s.z0 ? bc.x : bc.z; };
+  cases.sort((p, q) => String(p.wall).localeCompare(String(q.wall)) || along(p) - along(q));
+  const out = new Map();
+  let first = null, n = 0, block = -1;
+  for (const bc of cases) {
+    if (!first || n >= BLOCK_CASES || first.wall !== bc.wall || Math.hypot(first.x - bc.x, first.z - bc.z) > BLOCK_REACH) { first = bc; n = 0; block++; }
+    out.set(bc.id, block); n++;
+  }
+  return out;
+}
+
 export class BookShelves {
   constructor(scene, opts = {}) {
     this.scene = scene; this.opts = opts;
@@ -388,17 +410,24 @@ export class BookShelves {
     }
     reserveSpines(items.length);
     const atlas = this.#atlasFor(items);
-    // one instanced mesh per atlas, with the books whose spines that atlas holds (in the order of the shelves)
-    const perAtlas = atlas.textures.map(() => []);
-    for (const e of items) perAtlas[atlas.cellOf.get(e.book.id).a].push(e);
+    // one instanced mesh per atlas and block of neighbouring cases, with the books whose spines that atlas holds (in the
+    // order of the shelves). A block has a bounding sphere of its own, so the camera and the shadow cameras skip the
+    // blocks they do not see; the material (and so the atlas texture and the shader program) is shared by all blocks of
+    // an atlas.
+    const blockOf = caseBlocks(items);
+    const groups = new Map();
+    for (const e of items) {
+      const key = atlas.cellOf.get(e.book.id).a + '|' + blockOf.get(e.bc.id);
+      let g = groups.get(key); if (!g) groups.set(key, g = { a: atlas.cellOf.get(e.book.id).a, block: blockOf.get(e.bc.id), chunk: [] });
+      g.chunk.push(e);
+    }
+    const materials = atlas.textures.map(({ tex }) => makeSpineMaterial(tex));
     const cells = new Map();
-    for (let a = 0; a < perAtlas.length; a++) {
-      const chunk = perAtlas[a];
-      if (!chunk.length) continue;
-      const { tex, atlasH } = atlas.textures[a];
+    for (const { a, block, chunk } of groups.values()) {
+      const { atlasH } = atlas.textures[a];
       const geom = this.geometry.clone();
-      const mesh = new THREE.InstancedMesh(geom, makeSpineMaterial(tex), chunk.length);
-      mesh.castShadow = true; mesh.receiveShadow = true; mesh.frustumCulled = false; mesh.name = 'shelfbooks' + a;
+      const mesh = new THREE.InstancedMesh(geom, materials[a], chunk.length);
+      mesh.castShadow = true; mesh.receiveShadow = true; mesh.name = 'shelfbooks' + a + '.' + block;
       const atlasAttr = new THREE.InstancedBufferAttribute(new Float32Array(chunk.length * 4), 4);
       // the picture on the cover faces, per book (side-covers.js writes it): cell, start of the fade, shown
       const sideAttr = new THREE.InstancedBufferAttribute(new Float32Array(chunk.length * 4), 4);
@@ -438,6 +467,10 @@ export class BookShelves {
       });
       geom.setAttribute('aAtlas', atlasAttr);
       mesh.instanceMatrix.needsUpdate = true; if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      // the sphere round all books of the block. A book comes out of its slot by 5 cm (#write) and a hidden one shrinks, so
+      // a margin of 10 cm keeps the sphere valid without recomputing it on every hover; it is made here, once, because the
+      // renderer would otherwise make it on the first frame from the same matrices
+      mesh.computeBoundingSphere(); mesh.boundingSphere.radius += SPHERE_MARGIN;
       this.group.add(mesh); this.meshes.push(mesh);
     }
     // the books of a case in one box (a little wider than the books, so the side of a book counts)
@@ -597,7 +630,7 @@ export class BookShelves {
     const old = this.retired; this.retired = [];
     for (const { m, shelf } of old) {
       // (the atlas a shelf mesh shows belongs to #atlasFor: kept while it fits, else in retiredAtlases)
-      if (shelf) { m.geometry.dispose(); m.material.dispose(); }
+      if (shelf) { m.geometry.dispose(); m.material.dispose(); m.dispose(); }
       else disposeBookMesh(m);
     }
     for (const t of this.retiredAtlases.splice(0)) t.dispose();

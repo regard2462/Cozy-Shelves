@@ -34,6 +34,8 @@ const { createDownloads } = require('./downloads');
 const { createMediaProtocol } = require('./proxy');
 const { toVtt } = require('./subtitles');
 const errors = require('./errors');
+const { ORDER, hook } = require('../shutdown');
+const { withDeadline } = require('../net-util');
 const { createSources } = require('./sources');
 const { createHeights, createHeightStore } = require('./heights');
 
@@ -161,17 +163,17 @@ function register(ctx) {
         return { kind, message: errors.message(kind), status: 0 };
       }
     }
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(new Error('timeout')), 12000);
     try {
-      const res = await fetch(url, { headers: { 'User-Agent': mvw.UA, Range: 'bytes=0-2047' }, redirect: 'follow', signal: ctrl.signal });
-      try { await res.body?.cancel(); } catch {}
-      const kind = /geoprotection/i.test(res.url || '') ? errors.classify({ status: 451, url, finalUrl: res.url }) : res.ok ? 'format' : errors.classify({ status: res.status, url, finalUrl: res.url });
-      return { kind, message: errors.message(kind), status: res.status };
+      return await withDeadline(12000, async (signal) => {
+        const res = await fetch(url, { headers: { 'User-Agent': mvw.UA, Range: 'bytes=0-2047' }, redirect: 'follow', signal });
+        try { await res.body?.cancel(); } catch {}
+        const kind = /geoprotection/i.test(res.url || '') ? errors.classify({ status: 451, url, finalUrl: res.url }) : res.ok ? 'format' : errors.classify({ status: res.status, url, finalUrl: res.url });
+        return { kind, message: errors.message(kind), status: res.status };
+      });
     } catch (e) {
       const kind = errors.classify({ status: 0, url, error: String(e && e.message || e) });
       return { kind, message: errors.message(kind), status: 0 };
-    } finally { clearTimeout(timer); }
+    }
   }
 
   const handle = (name, fn) => ipcMain.handle('mediathek:' + name, (e, ...args) => fn(...args));
@@ -236,7 +238,9 @@ function register(ctx) {
   handle('resetFolder', () => { settings.set('mediathek', { ...(settings.get('mediathek') || {}), folder: null }); allowedRoots.add(folder()); return folder(); });
   handle('stats', () => ({ ...media.stats, allowlist: allow.size }));
 
-  app.on('before-quit', () => { try { downloads.shutdown(); library.flush(); heightStore.flush(); } catch {} });
+  const onShutdown = hook(ctx.onShutdown, app);
+  onShutdown('mediathek:downloads', () => downloads.shutdown(), { order: ORDER.NETWORK });   // aborts the running downloads, then writes their state
+  onShutdown('mediathek:data', () => { library.flush(); heightStore.flush(); }, { order: ORDER.FLUSH });
   instance = { client, live, library, downloads, media, allow, sources, heights };
   return instance;
 }

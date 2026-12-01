@@ -48,6 +48,10 @@ export const abStore = {
       const b = byId.get(id); if (!b) return;
       b.progress = progress; bus.emit('audiobooks:change', { reason: 'progress', id });
     });
+    api.on?.('audiobooks:bookmarks', ({ id, bookmarks } = {}) => {
+      const b = byId.get(id); if (!b) return;
+      b.bookmarks = Array.isArray(bookmarks) ? bookmarks : []; bus.emit('audiobooks:change', { reason: 'bookmarks', id });
+    });
     started = this.refresh();
     return started;
   },
@@ -62,6 +66,10 @@ export const abStore = {
     const b = byId.get(id);
     return api.invoke('audiobooks:progress', id, patch).then((p) => { if (b && p) { b.progress = p; bus.emit('audiobooks:change', { reason: 'progress', id }); } return p; }).catch(() => null);
   },
+  /** Bookmarks: { track, offset, position, note } added; the lists come back through 'audiobooks:bookmarks'. */
+  addBookmark: (id, mark) => api.invoke('audiobooks:bookmarkAdd', id, mark).catch(() => null),
+  removeBookmark: (id, markId) => api.invoke('audiobooks:bookmarkRemove', id, markId).catch(() => null),
+  setBookmarkNote: (id, markId, note) => api.invoke('audiobooks:bookmarkNote', id, markId, note).catch(() => null),
   trackDuration: (id, index, seconds) => api.invoke('audiobooks:trackDuration', id, index, seconds).catch(() => false),
   reveal: (id) => api.invoke('audiobooks:reveal', id),
   onChange: (fn) => bus.on('audiobooks:change', fn),

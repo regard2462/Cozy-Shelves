@@ -69,6 +69,8 @@ function createPlayer() {
   audio.addEventListener('volumechange', () => { state.volume = audio.volume; emit(); });
   audio.addEventListener('error', () => { state.buffering = false; state.playing = false; state.error = MEDIA_ERRORS[audio.error?.code] || MEDIA_ERRORS[4]; duck(false); emit(); });
 
+  let playSeq = 0, pendingSeek = null;
+  const clearPendingSeek = () => { if (pendingSeek) { audio.removeEventListener('loadedmetadata', pendingSeek); pendingSeek = null; } };
   const player = {
     audio,
     get current() { return current; },
@@ -78,21 +80,27 @@ function createPlayer() {
     /** Play an episode ({id,title,audio,duration,image,position}) of a show ({title,artwork,feedUrl}). Resumes at the saved position. */
     async play(episode, show, { startAt } = {}) {
       if (current && current.episode.id === episode.id) { if (audio.paused) await audio.play().catch(playFailed); return; }
+      const mySeq = ++playSeq;
       if (current) await save();
+      if (mySeq !== playSeq) return;
+      clearPendingSeek();
       current = { episode, show };
       state.error = null; state.buffering = true; state.position = 0; state.duration = episode.duration || 0;
       audio.src = episode.audio;
       const pos = startAt ?? (episode.position && !episode.position.done ? episode.position.seconds : 0);
-      if (pos > 5) { const seekTo = () => { audio.currentTime = pos; audio.removeEventListener('loadedmetadata', seekTo); }; audio.addEventListener('loadedmetadata', seekTo); }
+      if (pos > 5) { pendingSeek = () => { clearPendingSeek(); if (mySeq !== playSeq) return; audio.currentTime = pos; }; audio.addEventListener('loadedmetadata', pendingSeek); }
       mediaFocus.claim('podcast');   // the start itself: a film pauses at once, even if this episode fails to load
       emit();
-      try { await audio.play(); } catch (e) { playFailed(e); }
+      try { await audio.play(); } catch (e) { if (mySeq === playSeq) playFailed(e); }
     },
     pause() { audio.pause(); },
     resume() { if (current) audio.play().catch(playFailed); },
     toggle() { if (!current) return; if (audio.paused) player.resume(); else audio.pause(); },
     stop() {
+      playSeq++;
+      clearPendingSeek();
       const was = current;
+      player.setSleep(null);
       audio.pause(); save(); current = null;
       audio.removeAttribute('src'); audio.load();
       // load() drops the 'pause' event that pause() queued: without these lines the state stayed "playing" and

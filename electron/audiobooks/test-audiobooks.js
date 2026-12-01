@@ -259,6 +259,95 @@ const titles = (books) => books.map((b) => b.title).sort();
     assert(st.progress && st.progress.position === 14.5, 'progress carried over');
     l.dispose();
   });
+  await test('a renamed folder keeps position, finished flag and speed, also across a restart (fingerprint)', async () => {
+    const ud = path.join(tmp, 'ud3'), root = path.join(tmp, 'fp');
+    const tag = W.id3Tag([W.id3.text('TALB', 'Fingerabdruck'), W.id3.text('TPE1', 'Erika Muster')], 3);
+    for (let i = 1; i <= 3; i++) put(`fp/Eins/${i}.mp3`, W.mp3File({ seconds: 8, xing: false, tag }));
+    const mk = () => new AudiobookLibrary({ userData: ud, getFolders: () => [{ path: root }], urlFor: (p) => 'u:' + p });
+    let l = mk(); await l.scan();
+    const id = l.books[0].id;
+    l.setProgress(id, { track: 2, offset: 3, position: 19, rate: 1.5 }); l.setProgress(id, { finished: true });
+    l.dispose();
+    fs.renameSync(path.join(root, 'Eins'), path.join(root, 'Zwei'));      // while the app is closed
+    l = mk(); await l.scan();
+    assert.strictEqual(l.books.length, 1); assert.notStrictEqual(l.books[0].id, id);
+    const p = l.state().books[0].progress;
+    assert(p && p.position === 19 && p.rate === 1.5 && p.finished === true && p.track === 2, JSON.stringify(p));
+    assert.strictEqual(l.store.data.books[id], undefined, 'the old record is dropped');
+    l.dispose();
+  });
+  await test('a different book with the same title but another length does not inherit', async () => {
+    const ud = path.join(tmp, 'ud4'), root = path.join(tmp, 'fp2');
+    const tag = W.id3Tag([W.id3.text('TALB', 'Gleicher Titel'), W.id3.text('TPE1', 'Erika Muster')], 3);
+    put('fp2/A/1.mp3', W.mp3File({ seconds: 20, xing: false, tag }));
+    const mk = () => new AudiobookLibrary({ userData: ud, getFolders: () => [{ path: root }] });
+    let l = mk(); await l.scan();
+    const id = l.books[0].id;
+    l.setProgress(id, { track: 0, offset: 9, position: 9 });
+    l.store.data.books[id].bookmarks = [{ id: 'm1', track: 0, offset: 9, position: 9, note: '', created: 1 }];
+    fs.rmSync(path.join(root, 'A'), { recursive: true });
+    put('fp2/B/1.mp3', W.mp3File({ seconds: 45, xing: false, tag }));   // same title and author, other length
+    await l.scan();
+    assert.strictEqual(l.books.length, 1);
+    const s = l.state().books[0];
+    assert.strictEqual(s.progress, null, 'no progress inherited'); assert.deepStrictEqual(s.bookmarks, []);
+    // a book with the same length but another number of files does not inherit either
+    fs.rmSync(path.join(root, 'B'), { recursive: true });
+    put('fp2/C/1.mp3', W.mp3File({ seconds: 10, xing: false, tag })); put('fp2/C/2.mp3', W.mp3File({ seconds: 10, xing: false, tag }));
+    await l.scan();
+    assert.strictEqual(l.state().books[0].progress, null);
+    l.dispose();
+  });
+  await test('bookmarks: added in order, noted, removed, and they survive a move and a restart', async () => {
+    const ud = path.join(tmp, 'ud5'), root = path.join(tmp, 'bm');
+    const tag = W.id3Tag([W.id3.text('TALB', 'Lesezeichenbuch'), W.id3.text('TPE1', 'Erika Muster')], 3);
+    for (let i = 1; i <= 2; i++) put(`bm/Alt/${i}.mp3`, W.mp3File({ seconds: 12, xing: false, tag }));
+    const events = [];
+    const mk = () => new AudiobookLibrary({ userData: ud, getFolders: () => [{ path: root }], emit: (c, p) => events.push([c, p]) });
+    let l = mk(); await l.scan();
+    const id = l.books[0].id;
+    assert.strictEqual(l.addBookmark('unknown', { position: 1 }), null);
+    l.addBookmark(id, { track: 1, offset: 5, position: 17, note: 'zweite' });
+    const r = l.addBookmark(id, { track: 0, offset: 2.5, position: 2.5 });
+    assert.deepStrictEqual(r.bookmarks.map((m) => m.position), [2.5, 17], 'sorted by position');
+    assert(r.added.id && r.added.created > 0);
+    assert(events.some(([c, p]) => c === 'audiobooks:bookmarks' && p.id === id && p.bookmarks.length === 2));
+    const first = r.bookmarks[0].id;
+    l.setBookmarkNote(id, first, 'x'.repeat(200));
+    assert.strictEqual(l.state().books[0].bookmarks[0].note.length, 80);
+    l.setBookmarkNote(id, first, 'Anfang');
+    l.dispose();
+    fs.renameSync(path.join(root, 'Alt'), path.join(root, 'Neu'));
+    l = mk(); await l.scan();
+    let b = l.state().books[0];
+    assert.notStrictEqual(b.id, id);
+    assert.deepStrictEqual(b.bookmarks.map((m) => [m.track, m.offset, m.note]), [[0, 2.5, 'Anfang'], [1, 5, 'zweite']]);
+    const gone = b.bookmarks[1].id;
+    assert.strictEqual(l.removeBookmark(b.id, 'nope'), null);
+    assert.deepStrictEqual(l.removeBookmark(b.id, gone).bookmarks.map((m) => m.note), ['Anfang']);
+    l.dispose();
+    l = mk(); await l.scan();
+    b = l.state().books[0];
+    assert.strictEqual(b.bookmarks.length, 1, 'persisted');
+    l.dispose();
+  });
+  await test('a record of an unreadable folder (unplugged drive) is not handed to a look-alike', async () => {
+    const ud = path.join(tmp, 'ud6'), r1 = path.join(tmp, 'drv1'), r2 = path.join(tmp, 'drv2');
+    const tag = W.id3Tag([W.id3.text('TALB', 'Zwilling'), W.id3.text('TPE1', 'Erika Muster')], 3);
+    put('drv1/Z/1.mp3', W.mp3File({ seconds: 9, xing: false, tag }));
+    let folders = [{ path: r1 }];
+    const mk = () => new AudiobookLibrary({ userData: ud, getFolders: () => folders });
+    let l = mk(); await l.scan();
+    const id = l.books[0].id; l.setProgress(id, { track: 0, offset: 4, position: 4 }); l.dispose();
+    fs.renameSync(r1, r1 + '-off');                                  // the drive is gone
+    put('drv2/Z/1.mp3', W.mp3File({ seconds: 9, xing: false, tag }));
+    folders = [{ path: r1 }, { path: r2 }];
+    l = mk(); await l.scan();
+    const copy = l.state().books.find((b) => b.folder === r2);
+    assert.strictEqual(copy.progress, null);
+    assert(l.store.data.books[id], 'the record of the missing drive stays');
+    l.dispose();
+  });
   await test('covers: made once per picture, again when it changes; an audiobook without a picture has none', async () => {
     const ud = path.join(tmp, 'ud2');
     const root = path.join(tmp, 'cv');

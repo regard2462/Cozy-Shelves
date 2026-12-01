@@ -21,6 +21,38 @@ mit freien Büchern, ein eingebauter Lesebrowser, ein Plattenspieler mit ruhiger
 Schachtisch mit Stockfish und Taktikaufgaben sowie zwei Computer am Eingang mit Katalog, Statistik und Spielen.
 Alles lässt sich mit Tastatur und Maus oder mit einem Controller bedienen.
 
+## Neu in 0.10.5
+
+* **calibre**: Eine calibre-Bibliothek lässt sich als Bücherordner hinzufügen. Cozy Shelves liest sie und verändert
+  nichts daran. Jedes Buch steht einmal im Regal (EPUB vor AZW3, MOBI, PDF), mit Titel, Autoren, Reihe, Schlagwörtern,
+  Sprache, Verlag, ISBN, Beschreibung und Titelbild aus calibre. Die Abteilungen entstehen aus den Schlagwörtern, in
+  den Einstellungen der Bücherei wahlweise aus Autoren, Reihen, Verlagen oder Sprachen. Bände einer Reihe stehen in
+  ihrer Reihenfolge. calibre gehört nicht zu Cozy Shelves und wird nur benutzt, wenn es installiert ist: Dann öffnen
+  sich auch Formate wie LIT, PDB, LRF, ODT oder CBR, sie werden beim ersten Öffnen in EPUB umgewandelt, die Originale
+  bleiben unverändert. Die Schublade „OPDS / calibre“ im Online-Katalog verbindet mit dem eigenen calibre-Inhaltsserver
+  oder einem anderen OPDS-Katalog, das Passwort liegt verschlüsselt im Schlüsselspeicher des Systems.
+* **Reader**: Die Suche in einer PDF markiert den Treffer auf der Seite. Markierungen lassen sich nach Farbe filtern
+  und als Markdown kopieren, `Strg+Enter` speichert eine Notiz. Das Vorlesen hat einen Einschlaf-Timer (15 bis 60
+  Minuten oder Kapitelende), am Ende wird die Stimme leiser.
+* **Hörbücher**: `B` oder der Lesezeichen-Knopf merkt sich die aktuelle Stelle, auf Wunsch mit kurzer Notiz. Ein Klick
+  springt dorthin. Hörbücher mit mehr als 30 Kapiteln haben ein Suchfeld über der Kapitelliste. Wird ein Hörbuchordner
+  verschoben oder umbenannt, bleiben Hörstelle, Lesezeichen und der Gehört-Status erhalten.
+* **Lesebrowser**: Lange Artikel im Lesemodus haben unten einen Knopf für das Inhaltsverzeichnis. Artikel aus der
+  Leseliste behalten eine Offline-Kopie, die sich öffnet, wenn die Seite nicht lädt.
+* **Garten**: Springt ein Frosch in den See, plumpst es dort, wo er landet. Quaken und Vogelgesang kommen von den
+  Tieren, die dort sitzen. Bei Gewitter erhellt jeder Blitz kurz den Garten.
+* **Browser-Version und Android**: Die Browser-Version läuft nach dem ersten Besuch auch offline und lässt sich als
+  Web-App installieren. Lange Sätze werden in kurzen Stücken vorgelesen, das ist auf Handys zuverlässiger. Die
+  Android-App liest Ordner im Hintergrund ein und lädt große Bücher in Teilen. PDFs öffnen sich jetzt auch auf
+  Handys, deren System-WebView nicht aktualisiert wird.
+* **Schneller**: Neue Bücher werden um ein Vielfaches schneller eingelesen, im Test gut 800 Bücher in unter einer
+  Minute statt in etwa zehn. Die Skripte der Browser-Version und der Android-App sind gut ein Drittel kleiner. Stehen
+  alle drei Lautstärken auf 0, ruht die Tonberechnung ganz.
+* **Fehler behoben**: Im Lesebrowser funktionierten Seitenfortschritt und die Tasten `R` und `V` nicht mehr. Donner und
+  Meeresrauschen brachen nach vier Sekunden ab. „Eingebaute Stimme (ohne Referenz)“ las trotzdem mit der
+  Referenzstimme. Dazu viele kleinere Fehler beim Beenden, in der Mediathek, bei Downloads, in der Volltextsuche und
+  in der Browser-Version.
+
 ## Neu in 0.10.3
 
 * **Buy me a coffee**: Unter Einstellungen → Allgemein steht ganz unten im Abschnitt „Über Cozy Shelves“ die Version

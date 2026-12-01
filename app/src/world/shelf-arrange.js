@@ -67,7 +67,8 @@ export function arrangeShelves(departments, booksById, raw, fit = (ids) => ids.l
     ...d,
     shelves: (d.shelves || []).map((s) => {
       const canonical = (s.bookIds || []).filter((id) => booksById?.[id] && !away.has(id));
-      return { ...s, canonical, bookIds: sortIds(canonical, booksById, o.sort) };
+      // a shelf of one series (a calibre library): the volumes in their order, whatever the shelves are sorted by
+      return { ...s, canonical, bookIds: sortIds(canonical, booksById, s.seriesShelf ? 'series' : o.sort) };
     }),
   }));
   const key = [o.sort, o.finishedShelf ? 1 : 0, o.dedupe ? 1 : 0, finished.join(','), [...hidden].sort().join(','),

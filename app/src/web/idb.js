@@ -17,22 +17,26 @@ function open() {
     let req;
     try { req = indexedDB.open(DB_NAME, DB_VERSION); } catch { resolve(null); return; }
     req.onupgradeneeded = () => { const db = req.result; for (const s of STORES) if (!db.objectStoreNames.contains(s)) db.createObjectStore(s); };
-    req.onsuccess = () => { const db = req.result; db.onversionchange = () => { try { db.close(); } catch {} dbPromise = null; }; resolve(db); };
+    req.onsuccess = () => { const db = req.result; db.onversionchange = () => { try { db.close(); } catch {} dbPromise = null; }; db.onclose = () => { dbPromise = null; }; resolve(db); };
     req.onerror = () => { console.warn('[idb] open failed', req.error?.message); resolve(null); };
     req.onblocked = () => console.warn('[idb] open blocked by another tab');
   });
   return dbPromise;
 }
 
-function run(store, mode, fn) {
+function run(store, mode, fn, retry = true) {
   return open().then((db) => {
     if (!db) return undefined;
     return new Promise((resolve, reject) => {
       let tx;
-      try { tx = db.transaction(store, mode); } catch (e) { reject(e); return; }
+      try { tx = db.transaction(store, mode); } catch (e) {
+        // the browser closed the connection (storage pressure, a tab in the background): open it once more
+        if (retry && e?.name === 'InvalidStateError') { dbPromise = null; run(store, mode, fn, false).then(resolve, reject); return; }
+        reject(e); return;
+      }
       const os = tx.objectStore(store);
       let result;
-      try { const r = fn(os); if (r && 'onsuccess' in r) r.onsuccess = () => { result = r.result; }; else result = r; } catch (e) { reject(e); return; }
+      try { const r = fn(os); if (r && typeof r === 'object' && 'onsuccess' in r) r.onsuccess = () => { result = r.result; }; else result = r; } catch (e) { reject(e); return; }
       tx.oncomplete = () => resolve(result);
       tx.onerror = () => reject(tx.error);
       tx.onabort = () => reject(tx.error || new Error('transaction aborted'));
@@ -44,6 +48,14 @@ export const idb = {
   get: (store, key) => run(store, 'readonly', (os) => os.get(key)).catch(() => undefined),
   getAll: (store) => run(store, 'readonly', (os) => os.getAll()).catch(() => []),
   keys: (store) => run(store, 'readonly', (os) => os.getAllKeys()).catch(() => []),
+  /** Keys and values in one transaction: [[key, value], …] (two separate reads can interleave with a write). */
+  entries: (store) => run(store, 'readonly', (os) => {
+    const out = { keys: null, values: null };
+    const k = os.getAllKeys(), v = os.getAll();
+    k.onsuccess = () => { out.keys = k.result; };
+    v.onsuccess = () => { out.values = v.result; };
+    return out;
+  }).then((o) => (o?.keys || []).map((key, i) => [key, o.values?.[i]])).catch(() => []),
   put: (store, key, value) => run(store, 'readwrite', (os) => os.put(value, key)).then(() => true).catch((e) => { console.warn('[idb] put failed', store, key, e?.message || e); return false; }),
   del: (store, key) => run(store, 'readwrite', (os) => os.delete(key)).then(() => true).catch(() => false),
   clear: (store) => run(store, 'readwrite', (os) => os.clear()).then(() => true).catch(() => false),

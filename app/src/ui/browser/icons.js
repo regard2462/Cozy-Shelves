@@ -45,6 +45,8 @@ const P = {
   columns: '<rect x="3.5" y="5" width="17" height="14" rx="1.5"/><path d="M12 5v14"/>',
   zoomIn: '<circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5M8 10.5h5M10.5 8v5"/>',
   zoomOut: '<circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5M8 10.5h5"/>',
+  toc: '<path d="M9.5 6.5h10M9.5 12h10M9.5 17.5h10"/><path d="M4.5 6.5h.1M4.5 12h.1M4.5 17.5h.1"/>',
+  offline: '<path d="M12 4.5v10M7.5 10.5l4.5 4.5 4.5-4.5"/><path d="M5 19.5h14"/>',
   collection: '<path d="M4.5 5h3.6v14H4.5zM9.8 5h3.6v14H9.8z"/><path d="M15 6l3.4-.9 2.9 13.4-3.4.9z"/>',
 };
 

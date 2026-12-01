@@ -90,8 +90,8 @@ export class WebLibrary {
     return this;
   }
   async loadCoverUrls() {
-    const [keys, blobs] = await Promise.all([idb.keys('covers'), idb.getAll('covers')]);
-    (keys || []).forEach((k, i) => { if (!String(k).endsWith('.book') && blobs[i]) this.setCoverUrl(k, blobs[i]); });
+    const pairs = await idb.entries('covers');
+    for (const [k, blob] of pairs) if (!String(k).endsWith('.book') && blob) this.setCoverUrl(k, blob);
   }
   setCoverUrl(id, blob) {
     const old = this.coverUrls.get(id);
@@ -137,6 +137,7 @@ export class WebLibrary {
     // the same folder picked again (same name, same kind): the new handle, files or key replace the old ones
     const twin = [...this.sources.values()].find((s) => s.name === src.name && s.kind === src.kind && s.mode === src.mode);
     if (twin) { src.id = twin.id; if (twin.kind === 'bridge' && twin.key && twin.key !== src.key) this.forgetInApp(twin.key); }
+    this._entries?.delete(src.id);
     // a handle is kept in IndexedDB: Chromium finds the folder again after a reload (with the permission asked once)
     if (src.kind === 'handle' && src.handle) await saveHandle(src.id, src.handle);
     src.available = true;
@@ -154,6 +155,7 @@ export class WebLibrary {
   async reopen(id) {
     const s = this.sources.get(id);
     if (!s) return false;
+    this._entries?.delete(id);
     if (s.kind === 'handle' && s.handle) {
       if (!(await requestPermission(s.handle))) return false;
       s.available = true; s.permission = 'granted';
@@ -186,6 +188,7 @@ export class WebLibrary {
       if (keep.has(id)) continue;
       const s = this.sources.get(id);
       this.sources.delete(id);
+      this._entries?.delete(id);
       await dropHandle(id);
       if (s?.kind === 'bridge' && s.key) this.forgetInApp(s.key);
     }
@@ -249,8 +252,11 @@ export class WebLibrary {
   /** @returns true when the source could be read */
   async scanSource(src, seen) {
     const entries = await listBooks(src);
-    if (!entries) { src.available = false; return false; }
+    if (!entries) { src.available = false; this._entries?.delete(src.id); return false; }
     src.available = true;
+    // the listing is kept: opening and indexing a book need its file (fileOf), a second walk is not needed for that
+    (this._entries ||= new Map()).set(src.id, new Map(entries.map((e) => [e.relPath, e])));
+    const present = new Set(entries.map((e) => e.relPath));
     let found = 0;
     for (const e of entries) {
       const ext = extName(e.name);
@@ -268,7 +274,7 @@ export class WebLibrary {
           size: e.size, mtime: e.mtime, addedAt: Date.now(), bookmarks: [], annotations: [], positions: [], readingSeconds: 0, timesOpened: 0,
           progress: 0, lastLocation: null, borrowed: false, indexed: false, hasCover: false,
         };
-        this.inheritFromMissing(b, seen);
+        this.inheritFromMissing(b, seen, present);
       } else {
         b.missing = false; b.missingSince = null; b.path = path; b.relPath = e.relPath; b.folder = src.name; b.folderId = src.id; b.folderMode = src.mode || 'structured';
         if (changed) { b.size = e.size; b.mtime = e.mtime; b.indexed = false; b.indexAttempts = 0; }
@@ -281,13 +287,27 @@ export class WebLibrary {
     if (found === 0 && Object.values(this.books).some((b) => b.folderId === src.id && !b.missing)) return false;
     return true;
   }
-  /** A book that moved inside the folder (same name and size, its old record gone): its reading state comes along. */
-  inheritFromMissing(b, seen) {
+  /** A book that moved inside the folder (same name and size, its old record gone): its reading state comes along.
+   *  Only a record that is really gone counts: one already marked missing, or one of this very folder whose file the
+   *  listing no longer has (a twin in another folder, not scanned yet, keeps its own state). */
+  inheritFromMissing(b, seen, present = null) {
     for (const o of Object.values(this.books)) {
       if (o.id === b.id || o.size !== b.size || baseName(o.path).toLowerCase() !== baseName(b.path).toLowerCase() || seen.has(o.id)) continue;
+      // gone: marked missing, or no longer in the listing of its folder (this one, or another folder scanned already)
+      const oe = o.folderId === b.folderId ? present : (this.sources.get(o.folderId)?.available ? this._entries?.get(o.folderId) : null);
+      const gone = o.missing || !!(oe && !oe.has(o.relPath));
+      if (!gone) continue;
       for (const k of INHERIT_FIELDS) if (o[k] !== undefined) b[k] = o[k];
-      if (o.hasCover) { idb.get('covers', o.id).then((blob) => { if (blob) { idb.put('covers', b.id, blob); this.setCoverUrl(b.id, blob); } idb.del('covers', o.id); }); b.hasCover = true; }
-      idb.get('text', o.id).then((t) => { if (t) idb.put('text', b.id, t); idb.del('text', o.id); });
+      const oldUrl = this.coverUrls.get(o.id);
+      if (oldUrl) { try { URL.revokeObjectURL(oldUrl); } catch {} this.coverUrls.delete(o.id); }
+      if (o.hasCover) {
+        b.hasCover = true;
+        idb.get('covers', o.id).then(async (blob) => {
+          if (blob) { await idb.put('covers', b.id, blob); this.setCoverUrl(b.id, blob); this.notifyBook(b.id); }
+          await idb.del('covers', o.id);
+        });
+      }
+      idb.get('text', o.id).then(async (t) => { if (t) await idb.put('text', b.id, t); await idb.del('text', o.id); });
       delete this.books[o.id];
       break;
     }
@@ -519,10 +539,9 @@ export class WebLibrary {
     const q = (query || '').toLowerCase().trim();
     if (!q) return [];
     const out = [];
-    const [keys, texts] = await Promise.all([idb.keys('text'), idb.getAll('text')]);
-    for (let i = 0; i < (keys || []).length; i++) {
-      const b = this.books[keys[i]];
-      const sample = texts[i];
+    const pairs = await idb.entries('text');
+    for (const [key, sample] of pairs) {
+      const b = this.books[key];
       if (!b || b.missing || typeof sample !== 'string') continue;
       const idx = sample.toLowerCase().indexOf(q);
       if (idx >= 0) {

@@ -79,6 +79,19 @@ export const SFX = {
     for (let i = 0; i < 3; i++) burst(ctx, dest, t + i * R(0.03, 0.06), { dur: 0.03, type: 'bandpass', freq: R(2200, 3400), Q: 3, gain: 0.05, tau: 0.006 });
     tone(ctx, dest, t + 0.05, { freq: 420, freqEnd: 300, dur: 0.06, gain: 0.05, tau: 0.02 });
   },
+  // a frog drops into the lake (fauna.js → soundscape.splash): a soft "plop", a bubble rising in pitch, a puff of water
+  // and one small drop after it. Everything goes through one low pass, nothing above about 2.5 kHz. o: { size, gain }
+  splash(ctx, dest, t, o = {}) {
+    const size = Math.max(0.3, Math.min(2, o.size ?? 1)), v = o.gain ?? 1, p = R(0.92, 1.1) / Math.pow(size, 0.35);
+    const lp = filterNode(ctx, 'lowpass', 2400, 0.6); lp.connect(dest);
+    const body = osc(ctx, 'sine', 170 * p, t);
+    body.frequency.exponentialRampToValueAtTime(430 * p, t + 0.07);
+    const g = ctx.createGain(); percEnv(g.gain, t, 0.11 * v, 0.004, 0.05);
+    body.connect(g); g.connect(lp); body.stop(t + 0.4);
+    burst(ctx, lp, t, { dur: 0.16, kind: 'pink', type: 'lowpass', freq: 1300, freqEnd: 500, Q: 0.6, gain: 0.05 * v, attack: 0.006, tau: 0.045 });
+    tone(ctx, lp, t + R(0.09, 0.14), { freq: R(560, 700) * p, freqEnd: R(850, 1000) * p, dur: 0.07, gain: 0.025 * v, tau: 0.03, lp: 1500 });
+    return { end: t + 0.7 };
+  },
   sit(ctx, dest, t) {
     for (let i = 0; i < 3; i++) burst(ctx, dest, t + i * 0.13, { dur: 0.22, kind: 'pink', type: 'bandpass', freq: R(700, 2400), Q: 0.8, gain: 0.05 + i * 0.01, attack: 0.06 });
     thud(ctx, dest, t + 0.3, { freq: 70, gain: 0.1, dur: 0.16 });

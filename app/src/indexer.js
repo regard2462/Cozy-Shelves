@@ -4,6 +4,11 @@
 // page 1 of a book is a cover at all (electron/library/cover-match.js has the measurements, web-covers.js the rest).
 import { indexBook, imageJob } from './core/index-book.js';
 
+// The window is never shown, so it never paints, and its animation frames come about once a second. pdf.js waits for
+// one between the steps of every page it draws, which made a cover take seconds. Nothing here is animated.
+window.requestAnimationFrame = (cb) => setTimeout(() => cb(performance.now()), 0);
+window.cancelAnimationFrame = (id) => clearTimeout(id);
+
 const log = (...a) => { const el = document.getElementById('log'); if (el) el.textContent = (a.join(' ') + '\n' + el.textContent).slice(0, 5000); };
 
 async function run(job) {

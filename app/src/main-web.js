@@ -1,7 +1,9 @@
 // The entry of the browser version (build/web.js bundles it as dist/app.js): the backend of the page is installed as
 // window.api first (core/api-web.js), then the app starts exactly as on the desktop (main.js). The dynamic import keeps
 // the order: a static import of main.js would evaluate core/api.js before window.api exists and fall back to the mock.
+import './web/compat.js';   // first: promise helpers that pdf.js needs on older WebViews
 import { installWebApi } from './core/api-web.js';
+import { registerServiceWorker } from './web/pwa.js';
 
 // A phone held sideways gives the page 360 to 420 CSS pixels of height, and the panels were laid out for a window:
 // the page is zoomed out so that at least 560 lie in the viewport (a 411 px phone shows the page at 73 %, which the
@@ -24,3 +26,5 @@ try {
   if (el) el.textContent = 'Fehler beim Start / Failed to start: ' + (e?.message || e);
 }
 await import('./main.js');
+// after the app is up, so that caching the files never competes with starting it
+if (document.readyState === 'complete') registerServiceWorker(); else window.addEventListener('load', () => registerServiceWorker(), { once: true });

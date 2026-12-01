@@ -212,10 +212,11 @@ function createDownloads({ fetch, fetchPlaylist = null, indexFile, folder, broad
     let size = -1;
     try { size = fs.statSync(part).size; } catch {}
     if (size < expected) { d.bytes -= expected; d.segDone -= st.segDone; st.segDone = 0; st.parts = []; st.initLength = 0; }
-    const fh = await fsp.open(part, st.segDone > 0 ? 'r+' : 'w');
+    const resumeOffset = (st.initLength || 0) + st.parts.reduce((s, p) => s + p.length, 0);
+    const fh = await fsp.open(part, resumeOffset > 0 ? 'r+' : 'w');
     try {
-      if (st.segDone > 0) await fh.truncate(expected);
-      let pos = st.segDone > 0 ? expected : 0;
+      if (resumeOffset > 0) await fh.truncate(resumeOffset);
+      let pos = resumeOffset;
       if (media.map && !st.initLength) {
         const headers = media.map.byterange ? { Range: `bytes=${media.map.byterange.offset}-${media.map.byterange.offset + media.map.byterange.length - 1}` } : {};
         const buf = await fetchBuffer(media.map.uri, headers, signal);
@@ -343,11 +344,13 @@ function createDownloads({ fetch, fetchPlaylist = null, indexFile, folder, broad
       if (d.kind === 'hls') await runHls(d, ctrl.signal);
       else await runMp4(d, ctrl.signal);
       await fetchSubtitle(d, ctrl.signal);
+      // removed while the subtitles came: no 'done' for it; a pause at this point keeps the finished file as done
+      if (ctrl.signal.aborted && ctrl.signal.reason?.remove) throw ctrl.signal.reason;
       d.status = 'done'; d.finishedAt = Date.now(); d.speed = 0;
       try { d.size = fs.statSync(d.file).size; } catch {}
     } catch (e) {
       if (ctrl.signal.aborted && ctrl.signal.reason && ctrl.signal.reason.pause) { d.status = 'paused'; d.error = null; }
-      else if (ctrl.signal.aborted && ctrl.signal.reason && ctrl.signal.reason.remove) { running.delete(d.id); return; }
+      else if (ctrl.signal.aborted && ctrl.signal.reason && ctrl.signal.reason.remove) { running.delete(d.id); pumpQueue(); return; }
       else { const x = describe(e); d.status = 'error'; d.error = x.message; d.errorKind = x.kind; }
       d.speed = 0;
     } finally {

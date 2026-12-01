@@ -583,6 +583,7 @@ export class World {
     this.static.remove(this.shelfGroup); this.retired.push(this.shelfGroup); this.shelfGroup = null;
     this.layout = next; this.department = next.department; this.recent = recent;
     this.#buildShelves();
+    if (this.builtMobile) this.mobileTier.refreshShelves();
     this.reflections?.invalidate();
     this.actions.setBasket([...this.actions.basket]);
     this.actions.refreshDisplayTable();
@@ -599,6 +600,7 @@ export class World {
     if (!this.layout || !this.shelfGroup) return false;
     this.static.remove(this.shelfGroup); this.retired.push(this.shelfGroup); this.shelfGroup = null;
     this.#buildShelves();
+    if (this.builtMobile) this.mobileTier.refreshShelves();
     this.actions.setBasket([...this.actions.basket]);
     this.actions.refreshDisplayTable();
     this.#warmUp();
@@ -1498,6 +1500,8 @@ export class World {
   dispose() {
     this.stop();
     window.removeEventListener('resize', this._onResize);
+    this.player?.dispose?.();
+    this.mobileTier?.off?.();
     this.#clearStatic();
     this.books.clear();
     this.#disposeRetired();
@@ -1506,6 +1510,9 @@ export class World {
     this.floors.dispose();
     this.wildlife?.dispose();
     this.fauna?.dispose();
+    this.godrays?.dispose?.();
+    this.reflections?.dispose?.();
+    this.shadowWarmTarget?.dispose?.();
     this.composer?.dispose?.();
     this.renderer.dispose();
   }

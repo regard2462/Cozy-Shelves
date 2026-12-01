@@ -7,6 +7,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { withDeadline } = require('../net-util');
 
 const HEAD_LIMIT = 256 * 1024;
 const IMAGE_LIMIT = 6 * 1024 * 1024;
@@ -15,7 +16,8 @@ const CONCURRENCY = 4;
 const BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
 
 const ENT = { amp: '&', quot: '"', apos: "'", lt: '<', gt: '>' };
-const decode = (s) => String(s).replace(/&(#x[0-9a-f]+|#\d+|amp|quot|apos|lt|gt);/gi, (a, e) => (e[0] === '#' ? String.fromCodePoint(e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10)) : ENT[e.toLowerCase()] || a))
+const safeChar = (n, all) => (Number.isFinite(n) && n >= 0 && n <= 0x10ffff ? String.fromCodePoint(n) : all);
+const decode = (s) => String(s).replace(/&(#x[0-9a-f]+|#\d+|amp|quot|apos|lt|gt);/gi, (a, e) => (e[0] === '#' ? safeChar(e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10), a) : ENT[e.toLowerCase()] || a))
   .replace(/\\u0026/g, '&').replace(/\\\//g, '/');
 const abs = (u, base) => { try { const x = new URL(decode(u).trim(), base); return /^https?:$/.test(x.protocol) ? x.href : null; } catch { return null; } };
 /** Placeholder images some sites return for missing pages. */
@@ -99,25 +101,39 @@ function createThumbs({ fetch, dir, isWebsite = () => true, isImage = () => fals
   const release = () => { const n = queue.shift(); if (n) n(); else running--; };
   const keyOf = (url) => crypto.createHash('sha1').update(String(url)).digest('hex');
 
-  async function get(url, init = {}) {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(new Error('timeout')), timeout);
-    try { return await fetch(url, { ...init, signal: ctrl.signal, headers: { 'User-Agent': BROWSER_UA, 'Accept-Language': 'de-DE,de;q=0.9', ...(init.headers || {}) } }); }
-    finally { clearTimeout(timer); }
+  async function withGet(url, init, fn) {
+    return withDeadline(timeout, async (signal) => {
+      const res = await fetch(url, { ...(init || {}), signal, headers: { 'User-Agent': BROWSER_UA, 'Accept-Language': 'de-DE,de;q=0.9', ...(init?.headers || {}) } });
+      return await fn(res);
+    });
   }
 
   async function imageUrlFor(website) {
     const [lang, pid] = arteProgramId(website);
     if (pid) {
       try {
-        const res = await get(`https://api.arte.tv/api/player/v2/config/${lang || 'de'}/${pid}`, { headers: { Accept: 'application/json' } });
-        if (res.ok) { const j = await res.json(); const img = j && j.data && j.data.attributes && j.data.attributes.metadata && j.data.attributes.metadata.images && j.data.attributes.metadata.images[0]; if (img && img.url) return img.url; }
+        const u = await withGet(`https://api.arte.tv/api/player/v2/config/${lang || 'de'}/${pid}`, { headers: { Accept: 'application/json' } }, async (res) => {
+          if (!res.ok) return null;
+          const j = await res.json();
+          const img = j && j.data && j.data.attributes && j.data.attributes.metadata && j.data.attributes.metadata.images && j.data.attributes.metadata.images[0];
+          return img && typeof img.url === 'string' && /^https?:\/\//i.test(img.url) ? img.url : null;
+        });
+        if (u) return u;
       } catch {}
     }
-    const res = await get(website, { headers: { Accept: 'text/html,application/xhtml+xml' } });
-    if (!res.ok) { try { await res.body?.cancel?.(); } catch {} return null; }
-    const html = await readHead(res);
-    return extractImage(html, res.url || website);
+    return withGet(website, { headers: { Accept: 'text/html,application/xhtml+xml' } }, async (res) => {
+      if (!res.ok) { try { await res.body?.cancel?.(); } catch {} return null; }
+      const html = await readHead(res);
+      return extractImage(html, res.url || website);
+    });
+  }
+
+  async function fetchImage(url) {
+    return withGet(url, { headers: { Accept: 'image/jpeg,image/png;q=0.9,image/*;q=0.5' } }, async (res) => {
+      if (!res.ok) { try { await res.body?.cancel?.(); } catch {} return { ok: false }; }
+      if (!/^image\//i.test(res.headers.get('content-type') || '')) { try { await res.body?.cancel?.(); } catch {} return { ok: true, buf: null }; }
+      return { ok: true, buf: await readCapped(res, IMAGE_LIMIT) };
+    });
   }
 
   async function resolve(website, direct = false) {
@@ -132,10 +148,11 @@ function createThumbs({ fetch, dir, isWebsite = () => true, isImage = () => fals
     try {
       const imgUrl = direct ? website : await imageUrlFor(website);
       if (!imgUrl) { fs.writeFileSync(miss, ''); return null; }
-      let res = await get(sizedImage(imgUrl), { headers: { Accept: 'image/jpeg,image/png;q=0.9,image/*;q=0.5' } });
-      if (!res.ok && sizedImage(imgUrl) !== imgUrl) res = await get(imgUrl, { headers: { Accept: 'image/jpeg,image/png;q=0.9,image/*;q=0.5' } });
-      if (!res.ok || !/^image\//i.test(res.headers.get('content-type') || '')) { fs.writeFileSync(miss, ''); return null; }
-      const buf = await readCapped(res, IMAGE_LIMIT);
+      const sized = sizedImage(imgUrl);
+      let got = await fetchImage(sized);
+      if (!got.ok && sized !== imgUrl) got = await fetchImage(imgUrl);
+      if (!got.ok || !got.buf) { fs.writeFileSync(miss, ''); return null; }
+      const buf = got.buf;
       const jpeg = resize ? resize(buf) : null;
       if (jpeg && jpeg.length > 500) { fs.writeFileSync(file, jpeg); return { file, type: 'image/jpeg' }; }
       const type = sniffType(buf);

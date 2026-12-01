@@ -35,9 +35,11 @@ function createCatalog({ net, settings, library, broadcast }) {
     if (results.size > 120) results.delete(results.keys().next().value);
     return value;
   };
+  // the user's own OPDS drawer answers for the address and the login in the settings: another address is another cache entry
+  const scope = (id) => (id === 'opds' ? ':' + require('crypto').createHash('sha1').update(JSON.stringify(settings?.get?.('catalogOpds') || {})).digest('hex').slice(0, 10) : '');
   const srcOf = (id) => { const s = sources.byId[id]; if (!s) throw new Error('Unbekannte Quelle: ' + id); return s; };
   const normOpts = (o) => ({ lang: o?.lang === 'de' || o?.lang === 'en' ? o.lang : null, page: Math.max(1, parseInt(o?.page, 10) || 1), cont: o?.cont || null });
-  const deps = { net };
+  const deps = { net, settings };
   const downloader = createDownloader({ settings, library, broadcast, net, sources, readable });
 
   return {
@@ -46,14 +48,14 @@ function createCatalog({ net, settings, library, broadcast }) {
       const s = srcOf(sourceId); const o = normOpts(opts); const q = String(query || '').trim();
       if (!q) return { items: [], total: 0, page: 1, hasMore: false, note: null };
       try {
-        const r = await memo(`s:${sourceId}:${o.lang}:${o.page}:${q.toLowerCase()}`, () => s.search(q, o, deps));
+        const r = await memo(`s:${sourceId}${scope(sourceId)}:${o.lang}:${o.page}:${q.toLowerCase()}`, () => s.search(q, o, deps));
         return finish(r, o.page);
       } catch (e) { throw friendlyError(e, s.name); }
     },
     async browse(sourceId, browseId, opts) {
       const s = srcOf(sourceId); const o = normOpts(opts);
       try {
-        const r = await memo(`b:${sourceId}:${o.lang}:${o.page}:${o.cont || ''}:${browseId || ''}`, () => s.browse(browseId, o, deps));
+        const r = await memo(`b:${sourceId}${scope(sourceId)}:${o.lang}:${o.page}:${o.cont || ''}:${browseId || ''}`, () => s.browse(browseId, o, deps));
         return finish(r, o.page);
       } catch (e) { throw friendlyError(e, s.name); }
     },
@@ -94,7 +96,14 @@ function finish(r, page) {
 
 function register(ctx) {
   const { ipcMain, app, settings, library, broadcast } = ctx;
-  const net = createNet({ cacheDir: path.join(app.getPath('userData'), 'feeds-cache', 'catalog') });
+  // the login of the user's own OPDS server (drawer "Eigene Quelle"): sent to that server only
+  const opds = require('./sources/opds');
+  const credentials = (url) => {
+    const c = opds.configOf(settings);
+    if (!c.user || opds.originOf(settings) !== (() => { try { return new URL(url).origin; } catch { return null; } })()) return null;
+    return { user: c.user, password: c.password };
+  };
+  const net = createNet({ cacheDir: path.join(app.getPath('userData'), 'feeds-cache', 'catalog'), credentials });
   const cat = createCatalog({ net, settings, library, broadcast });
   ipcMain.handle('catalog:sources', () => cat.sources());
   ipcMain.handle('catalog:search', (e, sourceId, query, opts) => cat.search(sourceId, query, opts));

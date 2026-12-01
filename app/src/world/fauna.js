@@ -61,7 +61,10 @@ export class Fauna {
   playerOutside() { return this.world.player.position.z > FACADE_Z - 0.05; }
   /** Something splashed into the lake at (x, z): a ring on the water, and (unless it was only a small one, a koi at the
    *  surface or a swallow drinking) the koi nearby dart off. */
-  splash(x, z, size = 1, small = false) { this.frogs.ring(x, z, size, small); if (!small) this.koi.scare(x, z, size); }
+  splash(x, z, size = 1, small = false) {
+    this.frogs.ring(x, z, size, small);
+    if (!small) { this.koi.scare(x, z, size); this.world.opts?.onSplash?.(x, z, size); }
+  }
 
   // ---------------------------------------------------------------- every frame -------------------------------------
   update(dt, posed = true) {

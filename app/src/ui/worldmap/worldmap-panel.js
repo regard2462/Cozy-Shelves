@@ -105,10 +105,11 @@ export async function mount(container, ctx, params = {}) {
 
   // ---- data ------------------------------------------------------------------------------------------------------------
   try { data = await loadWorld(); } catch (e) {
+    sv.destroy();
     clear(state); state.append(h('p', T('Die Kartendaten fehlen: {e}', 'The map data is missing: {e}', { e: e.message })));
     return { unmount() {}, onKey: () => false };
   }
-  if (!container.isConnected) return { unmount() {} };
+  if (!container.isConnected) { sv.destroy(); return { unmount() {} }; }
   state.remove();
 
   view = new OsmView(mapEl, data, {

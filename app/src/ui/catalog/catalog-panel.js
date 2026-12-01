@@ -136,8 +136,31 @@ function build(panel, ctx, params, { embedded }) {
       st.query ? h('button.btn.small.ghost', { type: 'button', title: T('Suche leeren', 'Clear search'), onclick: () => { st.query = ''; input.value = ''; browse(st.browseId || defaultBrowse()); } }, '✕') : null);
     put(deskHead, 
       h('div.cat-source-line', h('span.cat-source-icon', s.icon || '📚'), h('div', h('div.cat-source-name', s.name), h('div.cat-source-desc', tr(s.description)))),
+      s.config === 'opds' ? opdsConfigForm() : null,
       form,
     );
+  }
+
+  /** The address, user and password of the drawer "Eigene Quelle" (settings catalogOpds): an OPDS catalogue such as calibre's content server. */
+  function opdsConfigForm() {
+    const field = (ph, type, label) => h('input.input.cat-opds-field', { type, placeholder: ph, autocomplete: 'off', spellcheck: false, 'aria-label': label });
+    const url = field('http://192.168.0.5:8080/opds', 'url', T('Adresse des Katalogs', 'Catalogue address'));
+    const user = field(T('Benutzer (falls nötig)', 'User (if needed)'), 'text', T('Benutzer', 'User'));
+    const pass = field(T('Passwort (falls nötig)', 'Password (if needed)'), 'password', T('Passwort', 'Password'));
+    // the stored password never comes back to the page (electron/catalog/opds-secret.js): an empty field keeps it
+    let stored = false;
+    api.settings?.get?.().then((all) => {
+      const c = all?.catalogOpds || {}; url.value = c.url || ''; user.value = c.user || ''; pass.value = c.password || '';
+      stored = !!c.hasPassword && !c.password;
+      if (stored) pass.placeholder = T('Passwort gespeichert', 'Password saved');
+    }).catch(() => {});
+    return h('form.cat-opds-config', {
+      onsubmit: async (e) => {
+        e.preventDefault();
+        try { await api.settings.set({ catalogOpds: { url: url.value.trim(), user: user.value, password: pass.value || (stored && user.value ? '\u0000keep' : '') } }); toast(T('Gespeichert.', 'Saved.')); st.query = ''; sfx('click'); browse(defaultBrowse()); }
+        catch (err) { toast(String(err?.message || err)); }
+      } },
+    url, user, pass, h('button.btn.small', { type: 'submit' }, T('Speichern', 'Save')));
   }
 
   function renderChips() {

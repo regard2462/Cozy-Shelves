@@ -54,8 +54,9 @@ export class TouchHud {
 
   #down(e) {
     if (this.pointer) return;
-    e.preventDefault(); e.stopPropagation();
     const r = this.stick.getBoundingClientRect();
+    if (!(r.width > 0)) return;
+    e.preventDefault(); e.stopPropagation();
     // the knob travels half the ring's radius beyond the centre: a short thumb movement is the full speed
     this.pointer = { id: e.pointerId, cx: r.left + r.width / 2, cy: r.top + r.height / 2, r: r.width * 0.3 };
     try { this.stick.setPointerCapture(e.pointerId); } catch {}
@@ -92,10 +93,16 @@ export class TouchHud {
   #toggleRun() {
     this.runLock = !this.runLock;
     this.runBtn.classList.toggle('on', this.runLock);
-    if (this.pointer) this.stick.classList.toggle('running', this.runLock || this.touch.stick.run);
+    if (this.pointer) {
+      const run = this.runLock || Math.hypot(this.touch.stick.x, this.touch.stick.y) >= RUN_AT;
+      this.stick.classList.toggle('running', run);
+      this.touch.stick.set(this.touch.stick.x, this.touch.stick.y, run);
+    }
   }
 
   dispose() {
+    this.pointer = null;
+    this.touch.stick.set(0, 0, false);
     this.stick.removeEventListener('pointerdown', this._down);
     this.stick.removeEventListener('pointermove', this._move);
     this.stick.removeEventListener('pointerup', this._up);

@@ -44,6 +44,8 @@ function getPublication(entry, base) {
     contributors: X.children(entry, 'contributor').map(getPerson),
     publisher: dcFirst('publisher') || null,
     published: dcFirst('issued') || dcFirst('date') || X.childText(entry, 'published') || null,
+    // what the book itself was published (dc:issued, dc:date); atom:published is when the catalogue got it (calibre: the day it was added)
+    issued: dcFirst('issued') || dcFirst('date') || null,
     updated: X.childText(entry, 'updated') || null,
     language: dcFirst('language') || null,
     identifier: dcFirst('identifier') || null,
@@ -72,7 +74,7 @@ function parseOpds(xml, baseUrl) {
     else {
       const nav = elinks.find((l) => /atom\+xml|opds\+json/.test(l.type || '')) || elinks[0] || {};
       const summary = getContent(X.child(entry, 'summary')) || getContent(X.child(entry, 'content'));
-      navigation.push({ title: X.childText(entry, 'title'), href: nav.href || null, type: nav.type || null, summary: summary ? summary.value : '' });
+      navigation.push({ title: X.childText(entry, 'title'), href: nav.href || null, type: nav.type || null, rel: nav.rel || [], summary: summary ? summary.value : '' });
     }
   }
   const rel = (r) => links.find((l) => l.rel.includes(r))?.href || null;

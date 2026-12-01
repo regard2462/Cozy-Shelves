@@ -40,6 +40,33 @@ export function bridgeFolderPicked(result) {
   resolve(r.key ? { key: String(r.key), name: String(r.name || 'Bücher') } : null);
   return true;
 }
+const pendingListings = new Map();   // request id → resolve
+/**
+ * The files of a bridge folder, listed by the app on a background thread (BooksBridge.listFilesAsync): the page's
+ * JavaScript thread stays free during the walk of a big folder. null when the folder cannot be read. An app without
+ * the async method answers through the synchronous listFiles.
+ */
+function listBridge(b, key) {
+  if (typeof b.listFilesAsync !== 'function') {
+    try { const json = b.listFiles(key); return Promise.resolve(json ? JSON.parse(json) : null); } catch (e) { console.warn('[web-files] listFiles', e?.message || e); return Promise.resolve(null); }
+  }
+  return new Promise((resolve) => {
+    const id = 'l' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    // a page that reloads during the walk never gets the answer: the wait ends after ten minutes
+    const timer = setTimeout(() => { pendingListings.delete(id); console.warn('[web-files] listing timed out'); resolve(null); }, 600000);
+    pendingListings.set(id, (files) => { clearTimeout(timer); resolve(files); });
+    try { b.listFilesAsync(key, id); } catch (e) { clearTimeout(timer); pendingListings.delete(id); console.warn('[web-files] listFilesAsync', e?.message || e); resolve(null); }
+  });
+}
+/** The app's answer (window.__cozyshelvesWeb.androidListing): { requestId, files: [...] | null }; true when one was waiting. */
+export function bridgeListed(result) {
+  const r = result || {};
+  const resolve = pendingListings.get(r.requestId);
+  pendingListings.delete(r.requestId);
+  if (!resolve) return false;
+  resolve(Array.isArray(r.files) ? r.files : null);
+  return true;
+}
 /** The address of a file of a bridge folder on the page's origin (every segment encoded, '/' kept). */
 export const bridgeUrl = (key, relPath) => `${location.origin}/books/${encodeURIComponent(key)}/${String(relPath).split('/').map(encodeURIComponent).join('/')}`;
 /** A folder source of the Android app: `key` names the folder in the app, `name` is what the user sees. */
@@ -66,11 +93,12 @@ export function pickWithInput() {
     input.dataset.role = 'web-folder-input';
     let done = false;
     const finish = (files) => { if (done) return; done = true; input.remove(); window.removeEventListener('focus', onFocus); resolve(files && files.length ? files : null); };
-    // a cancelled dialog fires no change event: the window's focus coming back without files is the cancel
-    const onFocus = () => setTimeout(() => { if (!done && !input.files?.length) finish(null); }, 800);
+    // a cancelled dialog fires no change event on older browsers: the window's focus coming back without files is the cancel
+    const onFocus = () => setTimeout(() => { if (!done && !input.files?.length) finish(null); }, 2500);
     input.addEventListener('change', () => finish(input.files));
     input.addEventListener('cancel', () => finish(null));
     document.body.appendChild(input);
+    // older browsers and WebViews fire no 'cancel' on a file input ('oncancel' in input is true everywhere): focus is the fallback
     window.addEventListener('focus', onFocus);
     input.click();
   });
@@ -123,15 +151,11 @@ export async function listBooks(source) {
 }
 
 /** The listing of the app (relative paths below the folder); the files come through fetch() of /books/<key>/<path>. */
-function fromBridge(source) {
+async function fromBridge(source) {
   const b = bridge();
   if (!b || !source.key) return null;
-  let json;
-  try { json = b.listFiles(source.key); } catch (e) { console.warn('[web-files] listFiles', e?.message || e); return null; }
-  if (!json) return null;
-  let items;
-  try { items = JSON.parse(json); } catch { return null; }
-  if (!Array.isArray(items)) return null;
+  const items = await listBridge(b, source.key);
+  if (!items) return null;
   const fileOf = (relPath, name, size, mtime) => async () => {
     const res = await fetch(bridgeUrl(source.key, relPath), { cache: 'no-store' });
     if (!res.ok) throw new Error(`HTTP ${res.status} for ${relPath}`);

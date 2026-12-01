@@ -132,6 +132,7 @@ function build(panel, ctx, params, { onClose }) {
   const findBar = h('div.br-find', { hidden: true });
   const tts = createReadAloud(B);
   B.tts = tts;
+  B.onTtsChange = () => renderBar();
   const ttsBusy = () => tts.active || !!tts.error || !!tts.offer;
 
   const stTitle = h('span.br-st-title');
@@ -139,12 +140,14 @@ function build(panel, ctx, params, { onClose }) {
   const stPage = h('span.br-st-page');
   const stTrack = h('span.br-bar-track', h('i'));
   const stShieldCount = h('span.br-st-count');
+  const btnToc = ib('toc', T('Inhaltsverzeichnis', 'Table of contents'), () => (sheet?.name === 'toc' ? closeSheet() : openSheet('toc')), '.br-tocbtn');
+  btnToc.hidden = true;
   const btnLook = ib('type', T('Darstellung', 'Appearance'), () => (sheet?.name === 'look' ? closeSheet() : openSheet('look')));
   const btnSpeak = ib('speak', T('Vorlesen (V)', 'Read aloud (V)'), () => tts.toggle());
   // a right click on the icon opens the voice menu (Shift+V as well, see handleKey)
   btnSpeak.addEventListener('contextmenu', (e) => { e.preventDefault(); tts.openMenu(btnSpeak); });
   const btnShield = h('button.br-ibtn.br-shield', { type: 'button', title: T('Schutz und Schalter', 'Protection and switches'), 'aria-label': T('Schutz und Schalter', 'Protection and switches'), onmousedown: (e) => e.preventDefault(), onclick: () => (sheet?.name === 'toggles' ? closeSheet() : openSheet('toggles')) }, h('span', { html: icon('shield') }), stShieldCount);
-  const status = h('div.br-status', stTitle, stHover, h('span.spacer'), h('span.br-st-pos', stPage, stTrack), h('span.spacer'), btnLook, btnSpeak, btnShield);
+  const status = h('div.br-status', stTitle, stHover, h('span.spacer'), h('span.br-st-pos', stPage, stTrack), h('span.spacer'), btnToc, btnLook, btnSpeak, btnShield);
   const sheetLayer = h('div.br-sheets', { hidden: true });
   const hint = h('div.br-hint', { hidden: true, role: 'status' });
   panel.append(bar, progressEl, mainEl, findBar, tts.el, status, sheetLayer, hint);
@@ -386,6 +389,8 @@ function build(panel, ctx, params, { onClose }) {
       if (!isMine() || !e.isMainFrame || e.errorCode === -3) return;
       tab.loading = false;
       tab.error = { code: e.errorCode, text: e.errorDescription || '', url: e.validatedURL || tab.url };
+      // an entry of the reading list with an offline copy opens that copy instead of the error page
+      if (B.offlineOf(tab.url) && !tab.article) { openReader(tab); return; }
       if (tab === activeTab()) render();
     });
     wv.addEventListener('render-process-gone', () => {
@@ -413,6 +418,7 @@ function build(panel, ctx, params, { onClose }) {
     tab.url = url;
     tab.error = null;
     if (full) {
+      tab.navSeq = (tab.navSeq || 0) + 1;
       tab.article = null;
       tab.webPos = null;
       tab.domReady = false;
@@ -476,10 +482,11 @@ function build(panel, ctx, params, { onClose }) {
   }
   B.zoom = zoom;
 
+  const GUEST_PREFIX = '__cozyshelves:';
   function onGuestMessage(tab, msg) {
-    if (typeof msg !== 'string' || !msg.startsWith('__cozyshelves:')) return;
+    if (typeof msg !== 'string' || !msg.startsWith(GUEST_PREFIX)) return;
     let o;
-    try { o = JSON.parse(msg.slice(11)); } catch { return; }
+    try { o = JSON.parse(msg.slice(GUEST_PREFIX.length)); } catch { return; }
     if (o?.t === 'pos') setWebPos(tab, o);
     else if (o?.t === 'key' && tab === activeTab() && !sheet) {
       if (o.k === 'r') toggleReader();
@@ -524,6 +531,7 @@ function build(panel, ctx, params, { onClose }) {
   B.navigate = navigate;
   function loadInTab(tab, url, { reader: wantReader = false, progress = 0 } = {}) {
     if (tab === activeTab()) { if (ttsBusy()) tts.stop(true); if (find.open) closeFind(); }
+    tab.navSeq = (tab.navSeq || 0) + 1;
     tab.url = url; tab.title = hostOf(url); tab.article = null; tab.error = null; tab.webPos = null; tab.hoverUrl = '';
     tab.mode = wantReader ? 'reader' : 'web';
     tab.wantReader = wantReader;
@@ -596,6 +604,53 @@ function build(panel, ctx, params, { onClose }) {
     exec(tab, `window.scrollBy({ top: ${dir * 60}, behavior: 'instant' })`);
   }
 
+  // ---- offline copies of reading-list articles -------------------------------------------------------------------------------
+  // The files live in the main process (electron/browser/offline.js). Here only a small index is kept, for the markers
+  // and to know whether a failed page has a copy to fall back on.
+  const offline = new Map();      // address without fragment -> { at, bytes }
+  const okey = (u) => String(u || '').split('#')[0];
+  const offlineUrl = (url) => okey(store.laterOf(url)?.url || cleanUrl(url));
+  B.offlineAvailable = !!api.isElectron && typeof api.invoke === 'function';
+  B.offlineOf = (url) => (url ? offline.get(offlineUrl(url)) || null : null);
+  async function loadOfflineIndex() {
+    if (!B.offlineAvailable) return;
+    try { const list = await rpc('browser:offline:list'); offline.clear(); for (const e of list || []) offline.set(okey(e.url), { at: e.at, bytes: e.bytes }); } catch {}
+    refreshOfflineViews();
+  }
+  const refreshOfflineViews = () => { if (!destroyed && sheet?.name === 'library') openSheet('library', sheet.opts); };
+  /** Stores the cleaned article of a reading-list entry. Without `art` the page is fetched by the main process. */
+  B.saveOffline = async (url, art) => {
+    const it = store.laterOf(url);
+    if (!it || !B.offlineAvailable) return false;
+    try {
+      if (!art) art = tabs.find((t) => t.article && !t.article.offlineAt && samePage(t.article.url, it.url))?.article;
+      if (!art) art = fromCatalog(await rpc('catalog:readUrl', it.url, { follow: false }), it.url);
+      const r = await rpc('browser:offline:save', { ...articlePayload(art), key: it.url, text: art.text, published: art.published });
+      offline.set(okey(it.url), { at: r.at, bytes: r.bytes });
+      showHint(T('Offline-Kopie gespeichert', 'Offline copy saved'));
+      return true;
+    } catch (e) {
+      showHint(T('Keine Offline-Kopie: {m}', 'No offline copy: {m}', { m: String(e?.message || e).replace(/^Error invoking remote method '[^']*': (Error: )?/, '') }), 4200);
+      return false;
+    }
+  };
+  B.removeOffline = async (url) => {
+    const k = offlineUrl(url);
+    offline.delete(k);
+    await quiet(rpc('browser:offline:delete', k));
+    return true;
+  };
+  store.onLaterRemoved((url) => { offline.delete(okey(url)); if (B.offlineAvailable) quiet(rpc('browser:offline:delete', url)); });
+  /** The stored copy as an article of the reader (with the date of the copy), or null. */
+  async function offlineArticle(url) {
+    if (!B.offlineAvailable || !B.offlineOf(url)) return null;
+    try {
+      const rec = await rpc('browser:offline:get', offlineUrl(url));
+      if (!rec || !rec.html) { offline.delete(offlineUrl(url)); return null; }
+      return { url, title: rec.title, byline: rec.byline || '', site: rec.site || hostOf(url), lang: rec.lang || '', excerpt: rec.excerpt || '', published: rec.published || '', html: rec.html, text: rec.text || '', words: rec.words || 0, minutes: rec.minutes || 1, next: null, image: null, offlineAt: rec.savedAt };
+    } catch { return null; }
+  }
+
   // ---- reader mode ---------------------------------------------------------------------------------------------------
   let readerTimer = null;
   async function openReader(tab = activeTab(), { force = false } = {}) {
@@ -609,6 +664,21 @@ function build(panel, ctx, params, { onClose }) {
       return true;
     }
     if (tab === activeTab()) { reader.showLoading(); reader.el.focus({ preventScroll: true }); try { tab.view?.blur(); } catch {} }
+    // a page that failed to load, or no network: the offline copy of a reading-list entry
+    if ((tab.error || !navigator.onLine) && B.offlineOf(tab.url)) {
+      const nav = tab.navSeq;
+      const copy = await offlineArticle(tab.url);
+      if (destroyed || tab.mode !== 'reader' || tab.navSeq !== nav) return false;
+      if (copy) {
+        tab.wantReader = false;
+        tab.article = copy;
+        if (!tab.title || tab.title === hostOf(tab.url)) tab.title = copy.title;
+        if (!tab.readerProgress) { const it = store.laterOf(tab.url); if (it && it.mode === 'reader' && !it.read) tab.readerProgress = it.progress || 0; }
+        if (tab === activeTab()) { reader.show(copy, { progress: tab.readerProgress }); reader.el.focus({ preventScroll: true }); render(); }
+        saveSessionSoon();
+        return true;
+      }
+    }
     // a page that is still loading: wait for it (up to 8 s, some pages never finish)
     if (tab.view && (tab.loading || !tab.domReady) && Date.now() - tab.loadStarted < 8000) {
       tab.wantReader = true;
@@ -617,14 +687,16 @@ function build(panel, ctx, params, { onClose }) {
       return false;
     }
     tab.wantReader = false;
+    // the page this reader was asked for: a full navigation (not a hash or pushState change) makes the answer stale
+    const reqUrl = tab.url, nav0 = tab.navSeq;
     let art = null, err = null;
     if (tab.view && tab.domReady) {
       try { art = await toArticle(await withTimeout(tab.view.executeJavaScript(SNAPSHOT_SCRIPT), 15000)); } catch (e) { err = e; }
     }
-    if (!art) {
-      try { art = fromCatalog(await rpc('catalog:readUrl', tab.url, { follow: false }), tab.url); } catch (e) { err = err || e; }
+    if (!art && !destroyed && tab.mode === 'reader' && tab.navSeq === nav0) {
+      try { art = fromCatalog(await rpc('catalog:readUrl', reqUrl, { follow: false }), reqUrl); } catch (e) { err = err || e; }
     }
-    if (destroyed || tab.mode !== 'reader') return false;
+    if (destroyed || tab.mode !== 'reader' || tab.navSeq !== nav0) return false;
     if (!art) {
       if (tab === activeTab()) reader.showError(String(err?.message || err || T('Kein Text gefunden.', 'No text found.')), [
         { label: T('Zur Seite', 'Back to the page'), primary: true, onclick: () => closeReader(tab) },
@@ -735,6 +807,8 @@ function build(panel, ctx, params, { onClose }) {
     else {
       store.addLater(url, tab.mode === 'reader' && tab.article ? tab.article.title : tab.title, tab.mode === 'reader' ? 'reader' : 'web', tab.mode === 'reader' ? tab.readerProgress : tab.webPos?.frac || 0);
       showHint(T('In der Leseliste', 'On the reading list'));
+      // saved in reader mode: the cleaned text is kept for reading without a connection
+      if (tab.mode === 'reader' && tab.article && !tab.article.offlineAt) B.saveOffline(url, tab.article);
     }
     sfx('click');
   }
@@ -978,6 +1052,7 @@ function build(panel, ctx, params, { onClose }) {
       e.text && e.code !== 'crashed' ? h('p.br-error-code', `${e.text} (${e.code})`) : null,
       h('div.br-error-actions',
         h('button.br-btn.primary', { type: 'button', onclick: () => reload(tab) }, T('Erneut versuchen', 'Try again')),
+        B.offlineOf(e.url) ? h('button.br-btn', { type: 'button', onclick: () => openReader(tab) }, T('Offline-Kopie öffnen', 'Open the offline copy')) : null,
         h('button.br-btn', { type: 'button', onclick: () => { tab.error = null; openReader(tab, { force: true }); } }, T('Im Lesemodus versuchen', 'Try reader mode')),
         h('button.br-btn', { type: 'button', onclick: () => api.app?.openExternal?.(e.url) }, T('Im Systembrowser öffnen', 'Open in the system browser')))));
   }
@@ -1034,6 +1109,10 @@ function build(panel, ctx, params, { onClose }) {
     stPage.textContent = p && p.pages ? T('Seite {a} von {b}', 'Page {a} of {b}', { a: p.page, b: p.pages }) : '';
     stTrack.hidden = !p || !p.pages;
     stTrack.firstChild.style.width = p ? Math.round(Math.max(0, Math.min(1, p.progress)) * 100) + '%' : '0';
+    // the table of contents belongs to long articles in reader mode only; an open list follows the position
+    const hasToc = tab?.mode === 'reader' && reader.visible && reader.toc().length > 0;
+    btnToc.hidden = !hasToc;
+    if (sheet?.name === 'toc') { if (hasToc) sheet.update?.(); else closeSheet(); }
     turnPrev.disabled = !p || p.page <= 1;
     turnNext.disabled = !p || (tab?.mode === 'reader' ? p.page >= p.pages : !!tab?.webPos?.atEnd);
   }
@@ -1263,6 +1342,7 @@ function build(panel, ctx, params, { onClose }) {
     }
     if (!tabs.length) tabs.push(makeTab({}));
     booted = true;
+    await loadOfflineIndex();
     activate(first || tabs[0]);
     if (!canWebview && first && isWeb(first.url)) openReader(first);
   }

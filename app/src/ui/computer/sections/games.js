@@ -95,8 +95,10 @@ export async function mount(root, s, params = {}) {
   }
 
   /** record=false: the step comes from the history (back/forward) */
+  let loadSeq = 0;
   async function openGame(id, gparams = {}, { record = true } = {}) {
     const def = GAMES.find((g) => g.id === id); if (!def) return;
+    const seq = ++loadSeq;
     if (record) s.nav.push({ game: id });
     clear(el); list = null;
     const head = h('div.term-game-head', h('span.term-game-glyph.small', { class: def.glyph.length > 2 ? 'text' : '' }, def.glyph), h('span.term-game-title', ctx.i18n.tr(def.name)), h('span.spacer'), h('span.term-game-side'));
@@ -118,11 +120,12 @@ export async function mount(root, s, params = {}) {
     };
     try {
       const mod = await def.load();
-      if (disposed || game?.id !== id) return;
+      if (disposed || seq !== loadSeq || game?.id !== id) return;
       clear(body);
       const inst = await mod.mount(body, g);
-      if (game?.id === id) game.inst = inst || {}; else inst?.unmount?.();
+      if (!disposed && seq === loadSeq && game?.id === id) game.inst = inst || {}; else inst?.unmount?.();
     } catch (e) {
+      if (disposed || seq !== loadSeq) return;
       console.error('[games] failed', id, e);
       clear(body);
       body.appendChild(notice(T('Spiel konnte nicht geladen werden: ', 'Could not load game: ') + (e?.message || e)));
@@ -131,6 +134,7 @@ export async function mount(root, s, params = {}) {
   }
   /** Esc, the crumb and "Zurück" in a game: back when the menu is the step before, else a new step to the menu. */
   function closeGame({ record = true } = {}) {
+    loadSeq++;
     if (record) {
       const prev = s.nav.peek(-1);
       if (prev && prev.id === 'games' && !prev.params?.game) { try { game?.inst?.unmount?.(); } catch (e) { console.error(e); } game = null; s.nav.back(); return; }
@@ -143,7 +147,7 @@ export async function mount(root, s, params = {}) {
   if (params.game) openGame(params.game, params, { record: false }); else showMenu();
 
   return {
-    unmount() { disposed = true; try { game?.inst?.unmount?.(); } catch (e) { console.error(e); } },
+    unmount() { disposed = true; loadSeq++; try { game?.inst?.unmount?.(); } catch (e) { console.error(e); } game = null; },
     navigate(p) {
       if (p.game) { if (game?.id !== p.game) { try { game?.inst?.unmount?.(); } catch (e) { console.error(e); } openGame(p.game, {}, { record: false }); } }
       else if (game) closeGame({ record: false });

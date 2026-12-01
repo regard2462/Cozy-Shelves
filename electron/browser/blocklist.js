@@ -71,7 +71,7 @@ function isBlockedHost(host) {
 
 /** The entry of the list that matches `host` (used to allow a blocked network on its own site). */
 function blockedEntry(host) {
-  let h = String(host || '').toLowerCase();
+  let h = String(host || '').toLowerCase().replace(/\.$/, '');
   for (let i = 0; i < 8 && h; i++) {
     if (BLOCKED.has(h)) return h;
     const dot = h.indexOf('.');

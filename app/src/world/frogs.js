@@ -79,7 +79,7 @@ export class Frogs {
     this.pads = pads.length; this.shore = shore.length;
   }
   clear() { for (const h of this.homes || []) h.by = null; this.frogs = []; this.mesh.count = 0; this.ringList = []; this.rings.count = 0; }
-  dispose() { this.mesh.geometry.dispose(); this.rings.geometry.dispose(); this.rings.material.dispose(); }
+  dispose() { this.mesh.geometry.dispose(); this.mesh.dispose(); this.rings.geometry.dispose(); this.rings.material.dispose(); this.rings.dispose(); }
 
   /** A ring of ripples at (x, z); `size` about 1 for a frog. */
   ring(x, z, size = 1, small = false) {
@@ -215,7 +215,7 @@ export class Frogs {
     let n = 0;
     for (const f of this.frogs) {
       f.seen = false;
-      if (f.state === 'under') continue;
+      if (f.state === 'under' || n >= this.N) continue;
       if (f.pos.distanceTo(cam.position) > 40 || !this._f.intersectsSphere(this._sph.set(f.pos, 0.12))) continue;
       f.seen = true;
       const throat = f.state === 'sit' ? 0.0012 + 0.0016 * Math.max(0, Math.sin(f.breath * TAU * 1.4)) + 0.0045 * Math.sin(f.gulp * Math.PI) : 0;

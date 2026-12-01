@@ -22,6 +22,8 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { Store } = require('../store');
+const { ORDER, hook } = require('../shutdown');
+const NU = require('../net-util');
 const M = require('./cover-match');
 const BM = require('./book-match');
 const { Net, makeSources, amazonCover } = require('./cover-sources');
@@ -75,27 +77,8 @@ const smallThumb = (u) => (/^https:\/\/tse\d*\.(mm|explicit)\.bing\.net\/th/i.te
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const isDdg = (u) => { try { return /(^|\.)duckduckgo\.com$/i.test(new URL(u).hostname); } catch { return false; } };
 
-/** Read a response body with a size cap. */
-async function readCapped(res, maxBytes) {
-  const declared = parseInt(res.headers.get('content-length') || '', 10);
-  if (Number.isFinite(declared) && declared > maxBytes) throw new Error('response too large');
-  if (!res.body || typeof res.body.getReader !== 'function') {
-    const buf = Buffer.from(await res.arrayBuffer());
-    if (buf.length > maxBytes) throw new Error('response too large');
-    return buf;
-  }
-  const reader = res.body.getReader();
-  const chunks = [];
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > maxBytes) { try { await reader.cancel(); } catch {} throw new Error('response too large'); }
-    chunks.push(Buffer.from(value));
-  }
-  return Buffer.concat(chunks, total);
-}
+/** Read a response body with a size cap (the shared reader, with the short 'response too large' message). */
+const readCapped = (res, maxBytes) => NU.readCapped(res, maxBytes, '', false, true);
 
 /**
  * The network: a session of its own that keeps nothing on disk (no cookies of the search engine next to the app's),
@@ -1177,7 +1160,7 @@ function makeDecoder(ipcMain, getIndexer) {
 }
 
 let instance = null;
-function register({ ipcMain, app, settings, library, broadcast, dialog, getMainWindow }) {
+function register({ ipcMain, app, settings, library, broadcast, dialog, getMainWindow, onShutdown }) {
   if (!library) return;
   // automated test runs (build/screenshot.js) stay off the network unless a test asks for the covers (covers-check)
   const env = process.env;
@@ -1212,7 +1195,7 @@ function register({ ipcMain, app, settings, library, broadcast, dialog, getMainW
   // the loop wakes up when the indexer is done and when a setting is switched on
   library.onIdle?.(() => { covers.kick(3000); covers.batch.wake(); });
   settings.onChange?.((s) => { if (s?.webCovers !== false || s?.webMetadata !== false) covers.kick(1000); if (s?.webCovers === false) covers.batch.pause(); });
-  app.on('before-quit', () => covers.stop());
+  hook(onShutdown, app)('web-covers', () => covers.stop(), { order: ORDER.WORK });
   covers.kick(20e3);
   covers.batch.restore();
 }

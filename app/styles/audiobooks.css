@@ -107,6 +107,18 @@
 .ab-chap.current .ab-chap-title { font-weight: 600; }
 .ab-chap-time, .ab-chap-len { color: var(--text-3); font-size: 12.5px; font-variant-numeric: tabular-nums; text-align: right; }
 
+/* bookmarks and the filter of a long chapter list */
+.ab-bm-wrap { flex: none; display: flex; flex-direction: column; gap: 2px; }
+.ab-bm-wrap.hidden, .ab-chap.hidden, .ab-none.hidden { display: none; }
+.ab-bms { display: flex; flex-direction: column; gap: 1px; max-height: 26vh; overflow: auto; padding-right: 4px; }
+.ab-bm { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 4px; border-radius: var(--radius-s); }
+.ab-bm:hover { background: var(--hover); }
+.ab-bm-go { display: grid; grid-template-columns: 70px minmax(0, 1fr); align-items: center; gap: 10px; padding: 7px 10px; border: 0; background: transparent; color: var(--text); text-align: left; cursor: pointer; font: inherit; font-size: 14.5px; }
+.ab-bm-time { color: var(--accent-ink); font-size: 12.5px; font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; }
+.ab-bm-text { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ab-bm-note { grid-column: 1; margin: 3px 10px; }
+.ab-chap-filter { flex: none; margin: 2px 4px 6px 0; }
+
 /* the menus of the speed and the sleep timer */
 .ab-menu { position: absolute; z-index: 5; display: flex; flex-direction: column; min-width: 200px; max-height: 60vh; overflow: auto; padding: 6px; border-radius: var(--radius-m); background: var(--card); border: 1px solid var(--line-2); box-shadow: var(--shadow-m); }
 .ab-menu-item { padding: 7px 12px; border: 0; border-radius: 8px; background: transparent; color: var(--text); font: inherit; font-size: 14px; text-align: left; cursor: pointer; font-variant-numeric: tabular-nums; }

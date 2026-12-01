@@ -7,6 +7,7 @@
 //     variant: null }
 // `lazy` items carry no addresses yet: mediathek:resolve fetches them (DW, NASA, Internet Archive, TED).
 'use strict';
+const { withDeadline } = require('../../net-util');
 
 const UA = 'CozyShelves/0.7 (Mediathek)';
 const TIMEOUT = 15000;
@@ -33,27 +34,27 @@ function createRequester({ fetch, name, now = Date.now, parallel = 3, timeout = 
 
   async function get(url, { json = false, accept, headers = {}, method = 'GET' } = {}) {
     await slot();
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(new Error('timeout')), timeout);
     try {
-      const res = await fetch(url, { method, headers: { 'User-Agent': UA, Accept: accept || (json ? 'application/json' : '*/*'), ...headers }, redirect: 'follow', signal: ctrl.signal });
-      if (!res.ok) { try { await res.body?.cancel(); } catch {} throw new Error('HTTP ' + res.status); }
-      return json ? await res.json() : await res.text();
+      return await withDeadline(timeout, async (signal) => {
+        const res = await fetch(url, { method, headers: { 'User-Agent': UA, Accept: accept || (json ? 'application/json' : '*/*'), ...headers }, redirect: 'follow', signal });
+        if (!res.ok) { try { await res.body?.cancel(); } catch {} throw new Error('HTTP ' + res.status); }
+        return json ? await res.json() : await res.text();
+      });
     } catch (e) { throw friendly(name, e); }
-    finally { clearTimeout(timer); release(); }
+    finally { release(); }
   }
   /** Whether a file exists: one byte with a Range request, the body is never read. → { ok, status, total } */
   async function head(url) {
     await slot();
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(new Error('timeout')), timeout);
     try {
-      const res = await fetch(url, { headers: { 'User-Agent': UA, Accept: '*/*', Range: 'bytes=0-0' }, redirect: 'follow', signal: ctrl.signal });
-      const total = Number((/\/(\d+)\s*$/.exec(res.headers.get('content-range') || '') || [])[1]) || Number(res.headers.get('content-length')) || null;
-      try { await res.body?.cancel(); } catch {}
-      return { ok: res.ok, status: res.status, total };
+      return await withDeadline(timeout, async (signal) => {
+        const res = await fetch(url, { headers: { 'User-Agent': UA, Accept: '*/*', Range: 'bytes=0-0' }, redirect: 'follow', signal });
+        const total = Number((/\/(\d+)\s*$/.exec(res.headers.get('content-range') || '') || [])[1]) || Number(res.headers.get('content-length')) || null;
+        try { await res.body?.cancel(); } catch {}
+        return { ok: res.ok, status: res.status, total };
+      });
     } catch (e) { return { ok: false, status: 0, total: null, error: String(e && e.message || e) }; }
-    finally { clearTimeout(timer); release(); }
+    finally { release(); }
   }
   function memo(key, ttl, fn) {
     const hit = cache.get(key);
@@ -67,7 +68,8 @@ function createRequester({ fetch, name, now = Date.now, parallel = 3, timeout = 
 }
 
 const ENT = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
-const decode = (s) => String(s || '').replace(/&(#x[0-9a-f]+|#\d+|\w+);/gi, (a, e) => (e[0] === '#' ? String.fromCodePoint(e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10)) : ENT[e.toLowerCase()] ?? a));
+const safeChar = (n, all) => (Number.isFinite(n) && n >= 0 && n <= 0x10ffff ? String.fromCodePoint(n) : all);
+const decode = (s) => String(s || '').replace(/&(#x[0-9a-f]+|#\d+|\w+);/gi, (a, e) => (e[0] === '#' ? safeChar(e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10), a) : ENT[e.toLowerCase()] ?? a));
 /** Plain text from a bit of HTML (descriptions of feeds and APIs). */
 const plain = (s) => decode(String(s || '').replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').replace(/<br\s*\/?>/gi, '\n').replace(/<\/p>/gi, '\n').replace(/<[^>]+>/g, ''))
   .replace(/[ \t ]+/g, ' ').replace(/ *\n */g, '\n').replace(/\n{3,}/g, '\n\n').trim();

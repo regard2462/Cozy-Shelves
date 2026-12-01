@@ -483,7 +483,7 @@ export class Wildlife {
   /** The first visit of the day (0.6 tests and the rare scheduler read `visit`). */
   get visit() { return this.visits[0] || null; }
   setEnabled(on) { this.enabled = !!on; if (!on) this.clear(); }
-  dispose() { this.clear(); this.world.scene.remove(this.group); this.blobs.geometry.dispose(); for (const m of [this.blobs, ...this.prints]) m.material.dispose(); }
+  dispose() { this.clear(); this.world.scene.remove(this.group); this.blobs.geometry.dispose(); for (const m of this.prints) m.material.map?.dispose(); for (const m of [this.blobs, ...this.prints]) { m.material.dispose(); m.dispose(); } }
 
   /** Everything the visits need: the garden's grid, the places and their spots, then one species after the other. A
    *  little per frame, or (`big`: a panel lies over the world, as the main menu does after the start) a whole part per

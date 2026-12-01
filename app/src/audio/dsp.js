@@ -87,9 +87,12 @@ export function impulseResponse(ctx, { seconds = 3, decay = 2.5, tone = 0.3, ear
 export function noiseSource(ctx, kind, t, { dur = 0, loop = false, rate = 1 } = {}) {
   const src = ctx.createBufferSource();
   src.buffer = noiseBuffer(ctx, kind);
-  src.loop = loop;
+  const needLoop = loop || (dur > 0 && dur * rate > src.buffer.duration - 0.1);
+  src.loop = needLoop;
   src.playbackRate.value = rate;
-  const offset = Math.random() * Math.max(0, src.buffer.duration - (dur || 0) - 0.05);
+  const offset = needLoop
+    ? Math.random() * src.buffer.duration
+    : Math.random() * Math.max(0, src.buffer.duration - (dur || 0) * rate - 0.05);
   src.start(t, offset);
   if (!loop && dur) src.stop(t + dur);
   return src;

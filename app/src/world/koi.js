@@ -243,7 +243,7 @@ export class Koi {
     }
   }
   clear() { this.mesh.count = 0; }
-  dispose() { this.mesh.geometry.dispose(); this.material.dispose(); }
+  dispose() { this.mesh.geometry.dispose(); this.material.dispose(); this.mesh.dispose(); }
   /** Something splashed into the lake at (x, z): the fish nearby dart away from it. */
   scare(x, z, size = 1) { for (const f of this.fish) { if (Math.hypot(f.pos.x - x, f.pos.z - z) < 3 + size * 1.5) { f.scare = 1.6; f.from = [x, z]; } } }
 

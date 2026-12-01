@@ -14,7 +14,7 @@ import * as wiki from '../../../electron/feeds/wiki.js';
 import * as dict from '../../../electron/feeds/dict.js';
 import { idb, WebStore } from '../web/idb.js';
 import { WebLibrary } from '../web/web-library.js';
-import { sourceFromHandle, sourceFromFiles, sourceFromBridge, bridgeFolderPicked, bridge } from '../web/web-files.js';
+import { sourceFromHandle, sourceFromFiles, sourceFromBridge, bridgeFolderPicked, bridgeListed, bridge } from '../web/web-files.js';
 
 // the version is written in by build/web.js
 const VERSION = typeof COZYSHELVES_VERSION !== 'undefined' ? COZYSHELVES_VERSION : 'web';
@@ -23,7 +23,7 @@ const ANDROID = !!bridge();
 
 /** What the browser version leaves out (core/platform.js has(feature)). */
 export const WEB_FEATURES = {
-  feeds: false, podcasts: false, catalog: false, mediathek: false, browser: false, audiobooks: false, fulltext: false,
+  feeds: false, podcasts: false, catalog: false, mediathek: false, browser: false, audiobooks: false, fulltext: false, calibre: false,
   webCovers: false, quit: false, revealFile: false, pickFolder: false, musicFolder: false, paintingsFolder: false,
   ttsDownloads: false, streetview: false, gpuLog: false,
 };
@@ -158,9 +158,12 @@ export async function installWebApi() {
       (async () => {
         try {
           const res = await fetch(url, { headers: { Accept: 'application/x-ndjson', ...(opts?.headers || {}) }, signal: ctrl.signal });
+          if (!res.ok || !res.body) throw new Error('HTTP ' + res.status);
           const reader = res.body.getReader();
           const dec = new TextDecoder();
           for (;;) { const { value, done } = await reader.read(); if (done) break; emit('app:stream', { id, type: 'data', chunk: dec.decode(value, { stream: true }) }); }
+          const tail = dec.decode();
+          if (tail) emit('app:stream', { id, type: 'data', chunk: tail });
           emit('app:stream', { id, type: 'end' });
         } catch (err) { if (!ctrl.signal.aborted) emit('app:stream', { id, type: 'error', error: err.message }); }
         streams.delete(id);
@@ -199,7 +202,7 @@ export async function installWebApi() {
   const unavailable = (names) => Object.fromEntries(names.map((n) => [n, async () => { throw UNAVAILABLE(); }]));
 
   const api = {
-    isElectron: false, platform: ANDROID ? 'android' : 'web', web: true, android: ANDROID, features: WEB_FEATURES, version: VERSION,
+    isElectron: false, platform: ANDROID ? 'android' : 'web', web: true, android: ANDROID, features: ANDROID ? { ...WEB_FEATURES, quit: true } : WEB_FEATURES, version: VERSION,
     invoke, on: (ch, fn) => on(ch)(fn),
     settings: {
       get: async () => settings.get(),
@@ -230,6 +233,8 @@ export async function installWebApi() {
         .catch((e) => console.warn('[api-web] androidFolder', e));
       return true;
     },
+    // the answer of the app's background folder listing (BooksBridge.listFilesAsync, MainActivity.deliverListing)
+    androidListing: (result) => bridgeListed(result),
     reopen: (id) => lib.reopen(id),
     flush: () => lib.flush(),
   };

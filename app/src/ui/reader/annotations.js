@@ -10,6 +10,25 @@ export const COLORS = [
 ];
 export const colorHex = (c) => COLORS.find((x) => x.id === c)?.hex || c || COLORS[0].hex;
 
+/**
+ * Highlights and notes as Markdown (the sidebar's "Copy as Markdown"): a quote per highlight, its note below,
+ * then chapter and page. `list` is already filtered and sorted by the caller. A PDF page is stored 0-based.
+ */
+export function annotationsToMarkdown(list, { title = '', author = '', T }) {
+  const out = [];
+  if (title) out.push('# ' + title.replace(/\s+/g, ' ').trim());
+  if (author) out.push('*' + author.replace(/\s+/g, ' ').trim() + '*');
+  for (const a of list) {
+    const quote = String(a.text || '').split(/\r?\n/).map((l) => '> ' + l.trim()).join('\n');
+    const parts = [quote];
+    if (a.note) parts.push(T('**Notiz:** ', '**Note:** ') + String(a.note).trim().replace(/\r?\n/g, '  \n'));
+    const where = [a.label, a.page != null ? T('Seite {p}', 'Page {p}', { p: a.page + 1 }) : ''].filter(Boolean).join(', ');
+    if (where) parts.push('*' + where + '*');
+    out.push(parts.join('\n\n'));
+  }
+  return out.join('\n\n') + '\n';
+}
+
 export function createAnnotations(R) {
   const { T } = R;
   const el = h('div.rd-annot');
@@ -78,7 +97,14 @@ export function createAnnotations(R) {
     R.showChrome?.();
   }
   function hideToolbar() { toolbar.classList.add('hidden'); }
+  let pendingNoteFlush = null;
+  function flushPendingNote() {
+    clearTimeout(noteTimer); noteTimer = null;
+    const fn = pendingNoteFlush; pendingNoteFlush = null;
+    if (fn) fn();
+  }
   function hideCard() {
+    flushPendingNote();
     // the note textarea keeps DOM focus otherwise, and every reader shortcut dies (finding 3)
     if (card.contains(document.activeElement)) { document.activeElement.blur?.(); R.els?.root?.focus?.(); }
     card.classList.add('hidden'); cardAnchor = null;
@@ -185,6 +211,7 @@ export function createAnnotations(R) {
   function addNote() { if (!sel) return; addHighlight('yellow', true); }
   function updateAnnotation(a, patch) { Object.assign(a, patch); persist(); R.sidebar.refresh('notes'); }
   function removeAnnotation(a) {
+    clearTimeout(noteTimer); noteTimer = null; pendingNoteFlush = null;
     undraw(a);
     R.record.annotations = list().filter((x) => x.id !== a.id);
     persist(); R.sidebar.refresh('notes');
@@ -199,6 +226,7 @@ export function createAnnotations(R) {
 
   /* ---------- cards ---------- */
   function openCard(rect, title, body, opts = {}) {
+    flushPendingNote();
     clear(card);
     card.className = 'rd-card' + (opts.cls ? ' ' + opts.cls : '');
     card.append(h('div.rd-card-head', h('span.rd-card-title', title), h('span.spacer'), opts.headExtra, h('button.rd-btn.small', { onclick: () => hideCard() }, '✕')), h('div.rd-card-body', body));
@@ -210,9 +238,12 @@ export function createAnnotations(R) {
   function showNoteCard(a, range, doc, focus) {
     let rect = range ? R.rangeRect(range, doc) : null;
     if (!rect) { const sr = R.stageRect(); rect = { left: sr.width / 2 - 160, top: sr.height * 0.3, width: 320, height: 0 }; }
-    const ta = h('textarea.input.rd-note-input', { placeholder: T('Notiz …', 'Note …'), rows: 4, value: a.note || '' });
-    ta.addEventListener('input', () => { clearTimeout(noteTimer); noteTimer = setTimeout(() => { if (!destroyed) updateAnnotation(a, { note: ta.value }); }, 500); });
-    ta.addEventListener('blur', () => { clearTimeout(noteTimer); if (!destroyed && ta.value !== (a.note || '')) updateAnnotation(a, { note: ta.value }); });
+    const ta = h('textarea.input.rd-note-input', { placeholder: T('Notiz … (Strg+Enter speichert)', 'Note … (Ctrl+Enter saves)'), rows: 4, value: a.note || '' });
+    const saveNote = () => { if (!destroyed && ta.value !== (a.note || '')) updateAnnotation(a, { note: ta.value }); };
+    ta.addEventListener('input', () => { clearTimeout(noteTimer); pendingNoteFlush = saveNote; noteTimer = setTimeout(() => { noteTimer = null; pendingNoteFlush = null; saveNote(); }, 500); });
+    // Ctrl+Enter: save and close the card
+    ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); e.stopPropagation(); saveNote(); hideCard(); } });
+    ta.addEventListener('blur', () => { clearTimeout(noteTimer); noteTimer = null; pendingNoteFlush = null; saveNote(); });
     const body = h('div',
       h('div.rd-card-excerpt', { style: { borderColor: colorHex(a.color) } }, a.text),
       ta,

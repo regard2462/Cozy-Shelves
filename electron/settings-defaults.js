@@ -78,6 +78,13 @@ const DEFAULTS = {
   // goal in books a year (0 = none), one copy of a book that exists twice (dedupe), the order inside every shelf:
   // 'title' | 'author' | 'year' | 'publisher' | 'series' | 'added' | 'read' (electron/library/shelf-order.js)
   shelves: { finishedShelf: true, readingGoal: 0, dedupe: true, sort: 'title' },
+  // calibre (library/calibre-tools.js): `path` is the folder of an installed calibre when it is not in the usual place; it is only used for
+  // formats the app cannot read itself (.lit, .pdb …). calibre is not part of the app. The department source of a calibre library is
+  // set per folder (folders[].calibreBy: tags, authors, series, publisher or language)
+  calibre: { path: '' },
+  // the OPDS catalogue of the drawer "Eigene Quelle" in the online catalogue (electron/catalog/sources/opds.js), e.g. the content server
+  // of calibre: the address, and the user and password when the server asks for them (Basic or Digest)
+  catalogOpds: { url: '', user: '', password: '' },
   // the full-text search over all books: its index is built in the background (electron/search/fulltext.js)
   fulltext: { enabled: true },
   window: { fullscreen: false },

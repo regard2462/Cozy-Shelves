@@ -1,6 +1,6 @@
 // Reader sidebar: table of contents, bookmarks, notes/highlights, full-text search, chess positions.
 import { h, clear, formatDate } from '../../core/dom.js';
-import { colorHex } from './annotations.js';
+import { colorHex, annotationsToMarkdown } from './annotations.js';
 
 const str = (x) => (x == null ? '' : typeof x === 'string' ? x : Array.isArray(x) ? x.map(str).join(', ') : typeof x === 'object' ? str(Object.values(x)[0]) : String(x));
 
@@ -105,12 +105,31 @@ export function createSidebar(R) {
   }
 
   /* ---------- notes / highlights ---------- */
+  const noteHidden = new Set();   // colours switched off in the filter of the list (empty: all are shown)
+  async function copyMarkdown(list) {
+    const md = annotationsToMarkdown(list, { title: R.title, author: R.author, T });
+    try { await navigator.clipboard.writeText(md); R.toast(T('Als Markdown kopiert', 'Copied as Markdown')); }
+    catch { R.toast(T('Kopieren nicht möglich', 'Copy failed')); }
+  }
   function renderNotes() {
-    const list = R.annotations.list().slice();
-    try { list.sort((a, b) => R.CFI.compare(a.value, b.value)); } catch {}
+    const all = R.annotations.list().slice();
+    try { all.sort((a, b) => R.CFI.compare(a.value, b.value)); } catch {}
     const hint = sessionHint(); if (hint) body.append(hint);
-    if (!list.length) { body.append(empty(T('Markiere Text im Buch, um Notizen und Markierungen anzulegen.', 'Select text in the book to create highlights and notes.'))); return; }
-    body.append(h('div.rd-sb-count', T('{n} Markierungen', '{n} highlights', { n: list.length })));
+    if (!all.length) { body.append(empty(T('Markiere Text im Buch, um Notizen und Markierungen anzulegen.', 'Select text in the book to create highlights and notes.'))); return; }
+    // only the colours that exist; a colour that is gone cannot stay switched off
+    const colors = [...new Set(all.map((a) => a.color || 'yellow'))];
+    for (const c of [...noteHidden]) if (!colors.includes(c)) noteHidden.delete(c);
+    const list = all.filter((a) => !noteHidden.has(a.color || 'yellow'));
+    const filter = colors.length > 1 ? h('span.rd-sb-cfilter', { role: 'group', 'aria-label': T('Farbfilter', 'Colour filter') }, colors.map((c) => h('button.rd-sb-cf', {
+      type: 'button', class: noteHidden.has(c) ? 'off' : '', style: { background: c === 'none' ? 'transparent' : colorHex(c) },
+      title: noteHidden.has(c) ? T('Farbe einblenden', 'Show this colour') : T('Farbe ausblenden', 'Hide this colour'), 'aria-pressed': noteHidden.has(c) ? 'false' : 'true',
+      onclick: () => { noteHidden.has(c) ? noteHidden.delete(c) : noteHidden.add(c); render(); },
+    }))) : null;
+    body.append(h('div.rd-sb-count.rd-sb-notehead',
+      h('span.rd-sb-notecount', list.length === all.length ? T('{n} Markierungen', '{n} highlights', { n: all.length }) : T('{n} von {m} Markierungen', '{n} of {m} highlights', { n: list.length, m: all.length })),
+      h('span.spacer'), filter,
+      h('button.btn.small.ghost.rd-sb-md', { type: 'button', disabled: !list.length, title: T('Die angezeigten Markierungen mit Notizen als Markdown kopieren', 'Copy the shown highlights with their notes as Markdown'), onclick: () => copyMarkdown(list) }, T('Als Markdown kopieren', 'Copy as Markdown'))));
+    if (!list.length) { body.append(empty(T('Keine Markierungen in den gewählten Farben.', 'No highlights in the chosen colours.'))); return; }
     body.append(h('div.list', list.map((a) => h('div.list-item.rd-sb-item.rd-sb-note', { onclick: () => { R.annotations.showAnnotation(a); if (window.innerWidth < 1100) close(); } },
       h('span.rd-sb-color', { style: { background: a.color === 'none' ? 'transparent' : colorHex(a.color) } }),
       h('div.rd-sb-item-main', h('div.rd-sb-item-excerpt.rd-sb-quote', a.text), a.note ? h('div.rd-sb-item-note', a.note) : null, h('div.rd-sb-item-meta', [a.label, formatDate(a.createdAt, R.uiLang)].filter(Boolean).join(' · '))),
@@ -129,7 +148,20 @@ export function createSidebar(R) {
     // the same words in all books: the full-text search (Strg+F)
     if (R.hit) body.querySelector('.rd-sb-search')?.after(h('button.linkish.rd-sb-fts', { type: 'button', onclick: () => R.hit.openPanel(input.value.trim()) }, T('In allen Büchern suchen', 'Search all books')));
   }
-  function clearSearch() { searchState = { query: '', results: [], running: false, done: false }; try { R.view?.clearSearch(); } catch {} }
+  function clearSearch() {
+    searchState = { query: '', results: [], running: false, done: false };
+    try { R.view?.clearSearch(); } catch {}
+    // the marks of a PDF hit belong to this search; the marks of the full-text search stay
+    if (pdfMarks) { pdfMarks = false; try { R.hit?.clear({ keepFocus: true }); } catch {} }
+  }
+  let pdfMarks = false;
+  /** A hit of the PDF search: the page, and the hit itself marked like a hit of the full-text search (reader-hit.js). */
+  function goPdfHit(r) {
+    if (!R.hit) { go(r.cfi); return; }
+    pdfMarks = true;
+    R.hit.goto({ q: searchState.query, literal: true, loc: { p: r.cfi }, nth: r.nth });
+    if (window.innerWidth < 1100) close();
+  }
   function paintResults(resultsEl, status) {
     clear(resultsEl);
     let n = 0;
@@ -138,7 +170,7 @@ export function createSidebar(R) {
       for (const r of group.subitems) {
         n++;
         const ex = r.excerpt || {};
-        resultsEl.append(h('div.list-item.rd-sb-item.rd-sb-result', { onclick: () => go(r.cfi) }, h('div.rd-sb-item-excerpt', ex.pre, h('mark', ex.match), ex.post)));
+        resultsEl.append(h('div.list-item.rd-sb-item.rd-sb-result', { onclick: () => (r.nth != null ? goPdfHit(r) : go(r.cfi)) }, h('div.rd-sb-item-excerpt', ex.pre, h('mark', ex.match), ex.post)));
       }
     }
     status.textContent = searchState.running ? T('Suche … ({n})', 'Searching … ({n})', { n }) : n ? T('{n} Treffer', '{n} results', { n }) : searchState.done ? T('Keine Treffer.', 'No results.') : '';
@@ -148,13 +180,14 @@ export function createSidebar(R) {
    * foliate's View#searchBook skips every section without createDocument, and pdf.js sections have
    * none – so the built-in search always returned nothing for PDFs (finding 11). We read the page
    * text through pdf.js (already loaded and configured by vendor/foliate-js/pdf.js) ourselves. */
-  let pdfPages = null;
+  let pdfPages = null, pdfPagesUrl = null;
   async function pdfPageTexts(onProgress) {
-    if (pdfPages) return pdfPages;
+    if (pdfPages && pdfPagesUrl === R.bookUrl) return pdfPages;
     const lib = globalThis.pdfjsLib;
-    if (!lib?.getDocument || !R.bookUrl) return null;
+    const url = R.bookUrl;
+    if (!lib?.getDocument || !url) return null;
     const base = R.VENDOR + 'vendor/pdfjs/';
-    const task = lib.getDocument({ url: R.bookUrl, cMapUrl: base + 'cmaps/', cMapPacked: true, standardFontDataUrl: base + 'standard_fonts/', isEvalSupported: false });
+    const task = lib.getDocument({ url, cMapUrl: base + 'cmaps/', cMapPacked: true, standardFontDataUrl: base + 'standard_fonts/', isEvalSupported: false });
     const pdf = await task.promise;
     const pages = [];
     try {
@@ -167,17 +200,27 @@ export function createSidebar(R) {
         if (onProgress && onProgress.cancelled) return null;
       }
     } finally { try { await pdf.destroy(); } catch {} }
-    pdfPages = pages;
+    pdfPages = pages; pdfPagesUrl = url;
     return pages;
   }
   const fold = (s) => s.toLowerCase().normalize('NFKD').replace(/\p{M}+/gu, '');
+  function foldWithMap(text) {
+    let hay = '';
+    const map = [];
+    for (let i = 0; i < text.length; i++) {
+      const f = fold(text[i]);
+      for (let k = 0; k < f.length; k++) { hay += f[k]; map.push(i); }
+    }
+    map.push(text.length);
+    return { hay, map };
+  }
   async function runPdfSearch(query, resultsEl, status, mine) {
-    const onProgress = (p) => { if (searchState === mine) status.textContent = T('Text wird gelesen … {p} %', 'Reading text … {p} %', { p: Math.round(p * 100) }); };
-    Object.defineProperty(onProgress, 'cancelled', { get: () => searchState !== mine });
+    const onProgress = (p) => { if (searchState === mine && !R.closed) status.textContent = T('Text wird gelesen … {p} %', 'Reading text … {p} %', { p: Math.round(p * 100) }); };
+    Object.defineProperty(onProgress, 'cancelled', { get: () => R.closed || searchState !== mine });
     let pages;
     try { pages = await pdfPageTexts(onProgress); }
     catch (e) { console.warn('[reader] pdf text failed', e); pages = null; }
-    if (searchState !== mine) return;
+    if (R.closed || searchState !== mine) return;
     if (!pages) {
       mine.running = false; mine.done = true;
       status.textContent = T('Die Textebene dieses PDFs konnte nicht gelesen werden (gescanntes Dokument?).', 'The text layer of this PDF could not be read (a scanned document?).');
@@ -187,7 +230,7 @@ export function createSidebar(R) {
     let total = 0;
     pages.forEach((text, index) => {
       if (!text) return;
-      const hay = fold(text);
+      const { hay, map } = foldWithMap(text);
       const subitems = [];
       let at = 0;
       while (subitems.length < 40 && total < 800) {
@@ -195,7 +238,9 @@ export function createSidebar(R) {
         if (hit < 0) break;
         at = hit + Math.max(1, needle.length);
         total++;
-        subitems.push({ cfi: index, excerpt: { pre: text.slice(Math.max(0, hit - 45), hit), match: text.slice(hit, hit + query.length), post: text.slice(hit + query.length, hit + query.length + 60) } });
+        const s0 = map[hit] ?? hit;
+        const s1 = Math.max(s0 + 1, map[Math.min(map.length - 1, hit + needle.length)] ?? (s0 + query.length));
+        subitems.push({ cfi: index, nth: subitems.length, excerpt: { pre: text.slice(Math.max(0, s0 - 45), s0), match: text.slice(s0, s1), post: text.slice(s1, s1 + 60) } });
       }
       if (subitems.length) mine.results.push({ label: T('Seite {p}', 'Page {p}', { p: index + 1 }), subitems });
     });
@@ -213,13 +258,20 @@ export function createSidebar(R) {
     if (R.isFixed || R.tvs?.active) { await runPdfSearch(query, resultsEl, status, mine); return; }
     try {
       for await (const r of R.view.search({ query, matchCase: false, matchDiacritics: false, matchWholeWords: false, draw: R.Overlayer.outline, drawOptions: { color: '#d9743f', width: 2, radius: 4 } })) {
-        if (searchState !== mine) return;
+        if (R.closed || searchState !== mine) return;
         if (r === 'done') { mine.done = true; mine.running = false; }
         else if (r.subitems) mine.results.push(r);
         else if (r.progress != null) { status.textContent = T('Suche … {p} %', 'Searching … {p} %', { p: Math.round(r.progress * 100) }); continue; }
         paintResults(resultsEl, status);
       }
-    } catch (e) { console.warn('[reader] search failed', e); mine.running = false; status.textContent = T('Suche fehlgeschlagen.', 'Search failed.'); }
+    } catch (e) {
+      console.warn('[reader] search failed', e);
+      if (R.closed || searchState !== mine) return;
+      mine.running = false; mine.done = true;
+      status.textContent = T('Suche fehlgeschlagen.', 'Search failed.');
+      return;
+    }
+    if (R.closed || searchState !== mine) return;
     mine.running = false; mine.done = true; paintResults(resultsEl, status);
   }
 

@@ -292,7 +292,18 @@ function buildChessUI({ toolbarHost, host, ctx, params, compact, title }) {
   function renderFen() { if (document.activeElement !== fenInput) { fenInput.value = board.getFen(); fenInput.classList.remove('invalid'); } }
 
   // ---- engine ----
-  let engineOn = false, engine = null, engineTimer = null, engineSeq = 0, engineAcquired = false;
+  let engineOn = false, engine = null, engineTimer = null, engineSeq = 0, engineAcquired = false, engineAcquireP = null, panelDestroyed = false;
+  function getEngine() {
+    if (engine) return Promise.resolve(engine);
+    if (!engineAcquireP) {
+      engineAcquireP = acquireEngine().then((eng) => {
+        if (panelDestroyed) { try { releaseEngine(); } catch {} return null; }
+        engine = eng; engineAcquired = true;
+        return eng;
+      }).finally(() => { engineAcquireP = null; });
+    }
+    return engineAcquireP;
+  }
   function setEngine(on) {
     engineOn = on;
     engineToggle.classList.toggle('on', on);
@@ -312,8 +323,8 @@ function buildChessUI({ toolbarHost, host, ctx, params, compact, title }) {
       const white = (placement.match(/[PNBRQK]/g) || []).length, black = (placement.match(/[pnbrqk]/g) || []).length;
       if (white > 16 || black > 16) { msg(tr({ de: 'Mehr als 16 Figuren pro Seite. Stockfish kann diese Stellung nicht bewerten.', en: 'More than 16 pieces per side – Stockfish cannot evaluate this position.' })); return; }
       try {
-        if (!engine) { msg(tr({ de: 'Stockfish wird geladen …', en: 'Loading Stockfish …' })); engine = await acquireEngine(); engineAcquired = true; }
-        if (seq !== engineSeq || !engineOn) return;
+        if (!engine) { msg(tr({ de: 'Stockfish wird geladen …', en: 'Loading Stockfish …' })); await getEngine(); }
+        if (panelDestroyed || !engine || seq !== engineSeq || !engineOn) return;
         if (board.isCheckmate()) { msg(tr({ de: 'Schachmatt', en: 'Checkmate' })); setBar(board.turn() === 'white' ? 0 : 1); return; }
         const res = await engine.analyse(fen, { depth: 14 }, (info) => { if (seq === engineSeq) showInfo(fen, info); });
         if (seq !== engineSeq) return;
@@ -442,6 +453,7 @@ function buildChessUI({ toolbarHost, host, ctx, params, compact, title }) {
     setLocation(loc) { location = loc || null; },
     async setBook(id) { bookId = id || null; bookSection.classList.toggle('hidden', !bookId); await loadBook(); },
     destroy() {
+      panelDestroyed = true;
       offChange(); unsubI18n?.(); recognition?.destroy?.();
       clearTimeout(engineTimer); engineSeq++;
       try { engine?.stop(); } catch (e) { /* ignore */ }

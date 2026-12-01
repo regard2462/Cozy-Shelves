@@ -988,6 +988,19 @@ function createSession(sentences, opts = {}) {
       emitStatus();
     },
     stop() { finish(true); },
+    /** Output volume 0 to 1, reached after `ramp` seconds (the sleep timer fades out with it). Kept for a reading
+     *  whose gain node is not made yet (opts.volume is read when it starts). */
+    setVolume(v, ramp = 0) {
+      if (s.stopped) return;
+      v = Math.max(0, Math.min(1, Number(v)));
+      opts.volume = v;
+      const g = s.gain?.gain;
+      if (!g || !ctx) return;
+      const now = ctx.currentTime;
+      g.cancelScheduledValues(now);
+      g.setValueAtTime(g.value, now);
+      g.linearRampToValueAtTime(v, now + Math.max(0.02, ramp));
+    },
     skip(delta = 1) {
       if (s.stopped) return;
       s.skipDelta = (Number(delta) || 1);

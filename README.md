@@ -44,18 +44,27 @@ keyboard and mouse or with a game controller.
 - A "recently read" shelf, a return desk, reading statistics and a reading diary on the computers.
 - Formats: PDF, EPUB, MOBI/AZW/AZW3, FB2, CBZ, TXT, Markdown, HTML, DOCX, RTF. New files are noticed while the app
   runs; moved books keep their reading position.
+- calibre: a calibre library added as a books folder is read and never changed. Each book stands once (EPUB before
+  AZW3, MOBI, PDF) with calibre's metadata and cover; the departments come from its tags, or by choice from authors,
+  series, publishers or languages, and a series stands in the order of its volumes. calibre is not part of Cozy
+  Shelves and is only used when it is installed: then formats such as LIT, PDB, LRF, ODT or CBR are converted to EPUB
+  when you first open them (the originals stay untouched), and the drawer "OPDS / calibre" of the online catalogue
+  connects to your own calibre content server or another OPDS catalogue. Its password is kept in the system's key
+  store.
 
 **Reading**
 - Full-screen reader with page colours (white, paper, sepia, night, also for PDF pages), fonts (EB Garamond, Literata,
   Source Serif, Palatino, Atkinson Hyperlegible Next, Segoe UI), font size and page width, bookmarks, notes, search,
-  a dictionary, translation and Wikipedia look-ups.
+  a dictionary, translation and Wikipedia look-ups. The search in a PDF marks the hit on the page.
+- Highlights can be filtered by colour and copied as Markdown; `Ctrl+Enter` saves a note.
 - A text view for PDFs: the text of the pages set anew as flowing text in your font, with headings, lists, footnotes
   and pictures kept.
 - Full-text search over all books, with the page and the passage of every hit; the index is built in the background
   (SQLite FTS5).
 - Read-aloud in German (Piper/VITS voices and the Kokoro voice "Martin") and English (Kokoro), all running locally.
   Every paragraph is read in its own language, chess notation in words; a voice menu sits at the read-aloud icon. A
-  voice is downloaded once from Hugging Face, or all voices at once.
+  voice is downloaded once from Hugging Face, or all voices at once. A sleep timer (15 to 60 minutes or the end of
+  the chapter) fades the voice out.
 - Chess books get a chessboard next to the page. A diagram cut out of the page is read offline by a small neural network
   (hatched squares, coordinates and arrows included) and set on the board.
 
@@ -65,6 +74,9 @@ keyboard and mouse or with a game controller.
 - A player with chapters, speed from 0.75 to 2.5 and a sleep timer; the position is kept per audiobook. The audiobook
   keeps playing while you walk; a cabinet of audiobook boxes stands in the hall (empty until you add a folder, `E`
   there opens the audiobooks).
+- `B` or the bookmark button saves the current spot, with a short note if you like; a click jumps back. Audiobooks
+  with more than 30 chapters get a search field above the chapter list.
+- Moving or renaming an audiobook folder keeps the listening position, the bookmarks and the finished mark.
 
 **The house and the garden**
 - A hall with a fireplace, armchairs, a sofa, window seats and a projection screen; glass doors open onto a terrace.
@@ -86,7 +98,9 @@ keyboard and mouse or with a game controller.
 - God rays, smoothly moving shadows of the trees, soft reflections in the windows, a plump tabby library cat that
   sleeps on the armchairs, blinks, purrs and likes to be petted.
 - Sounds that follow the world: rain only when it rains, thunder after the lightning, birds, frogs and crickets in
-  the garden, soft footsteps by the ground. Each sound can be switched off on its own.
+  the garden, soft footsteps by the ground. Each sound can be switched off on its own. Croaks and bird songs come
+  from the animals that sit there, a frog jumping into the lake plops where it lands, and every flash of a
+  thunderstorm lights the garden for a moment.
 
 **Media and more**
 - Newspapers and magazines with full articles, in the language of the interface (or all of them); podcasts with a mini
@@ -95,7 +109,8 @@ keyboard and mouse or with a game controller.
   NHK WORLD-JAPAN, arte, NASA, the Internet Archive and TED, live TV with 28 German programmes and DW English,
   FRANCE 24 English, Al Jazeera English and NHK WORLD-JAPAN. The quality is chosen as a resolution (1080p, 720p …).
   Downloads, and a film on the projection screen in the hall.
-- A reading browser modelled on EinkBro: reading mode, tabs, bookmarks, ad blocker, "save as book".
+- A reading browser modelled on EinkBro: reading mode, tabs, bookmarks, ad blocker, "save as book". Long articles
+  get a table of contents; articles on the reading list keep an offline copy that opens when the page cannot load.
 - Online catalogue ("Fernleihe") of free books: Project Gutenberg, Standard Ebooks, Wikisource, Internet Archive,
   OAPEN, LibriVox, arXiv and others.
 - A world map with country and city profiles, Wikipedia summaries and Google Street View. The overview is a quiet
@@ -206,7 +221,10 @@ browser's IndexedDB. Your books never leave your computer; the page only reads t
 * **In the browser**: the world (hall, book room, garden, animals, weather, seasons), the shelves from your folders,
   covers out of the books, the reader with bookmarks and notes, the chess books and Stockfish, the computer with all
   games and Lichess, the world map with Wikipedia, the encyclopedia and the dictionary, the easel and the gallery, the
-  record player, read-aloud through the browser's own speech output.
+  record player, read-aloud through the browser's own speech output (long sentences in short pieces, which is more
+  reliable on phones).
+* **Offline**: after the first visit over http(s) the page works without a connection and can be installed as a web
+  app; a new version replaces the stored copy.
 * **Not in the browser**: newspapers and podcasts, the Fernleihe, the Mediathek and the projection screen, the reading
   browser and Street View, audiobooks, the full-text index (`T` opens the computer's catalogue, whose text mode searches
   the first pages of the books), covers and metadata from the internet, Word and RTF files, own music and picture
@@ -214,7 +232,7 @@ browser's IndexedDB. Your books never leave your computer; the page only reads t
 * **Build and host**: `npm run build:web`, then copy `dist/web/` to the host (about 23 MB, 7 MB of which is Stockfish and
   5 MB the EPUB and PDF engines, both loaded only when used). Relative addresses only, no server logic. For a look on
   this machine: `npx http-server dist/web -p 8099` and open `http://localhost:8099/`.
-* **Check**: `npm run test:web` serves `dist/web` and drives it in the installed Microsoft Edge, headless and muted
+* **Check**: `node build/web-shot.js web-pwa-check` checks the service worker and an offline reload. `npm run test:web` serves `dist/web` and drives it in the installed Microsoft Edge, headless and muted
   (`WEB_BOOKS=<test library>`, `WEB_INPUT=1` for the Firefox way through the file dialog, `SHOT_DIR`, `WEB_PROFILE`).
 
 ## Android app
@@ -323,6 +341,11 @@ line. A few of them:
 | `gpu-recovery-check` | the end of the graphics process: the window rebuilt, the player back in place, `logs\gpu.log` (ends the test app's own GPU process) |
 | `quit-check`, `quit-close-check` | closing the window ends the app, also while the full-text index reads a book |
 | `indexer-crash-check` | the page of the hidden indexer window dies and comes back: the books are read on, the pictures decoded again (ends the renderer of the test app's own indexer window) |
+| `reader-extras-check` | the hit of a PDF search marked on the page, the colour filter of the notes, "Copy as Markdown", the read-aloud sleep timer |
+| `audiobooks-bookmarks-check` | audiobook bookmarks (`B`, the button, notes, jumps) and the chapter filter of long audiobooks |
+| `browser-offline-check` | the table of contents of long articles, offline copies of the reading list (local pages only) |
+| `calibre-check` | a calibre library: departments from tags, one entry per book, covers, series order, conversion through an installed calibre, the OPDS drawer with a calibre content server |
+| `flash-check`, `fauna-sound-check`, `books-cull-check` | lightning in the garden, the frogs' splash and where the animals' voices come from, culling of the book shelves |
 | `epub-script-check` | a book with scripted content: nothing of it runs inside the app (library from `make_scripted_epub.js`) |
 | `hover-perf`, `gpu-perf`, `gpu-time` | frame times |
 | `perf-matrix`, `perf-probe`, `perf-shots`, `perf-startup`, `perf-panels` | GPU and CPU time per frame by view, tier and size, where it goes, pictures made the same way every time (`perf-diff.js` compares two runs), the start with a CPU profile, the panels (`docs/strands/perf.md`) |
@@ -341,6 +364,7 @@ python build/testlib/gen_tts_books.py <folder>                # books to read al
 node build/testlib/gen_audiobooks.js <folder> [--extra N]     # invented audiobooks in every format, for audiobooks-check
 python build/testlib/gen_chess.py lib <folder>                # chess books, for page-color-check and chess-snip-check
 node build/testlib/make_scripted_epub.js <folder>             # an EPUB with scripts and event handlers, for epub-script-check
+node build/testlib/gen_calibre_lib.js <folder>                # a calibre library (metadata.db, covers, several formats), for test-calibre
 python build/testlib/gen_chess.py book <folder> 320           # book diagrams for node build/chess-bench.js
 python build/testlib/gen_chess.py fixtures                    # the three drawn diagrams in build/testlib/fixtures
 node electron/library/fixtures/make-fixtures.js               # the made-up answers and pictures of the cover tests

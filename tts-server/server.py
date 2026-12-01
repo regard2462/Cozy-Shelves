@@ -67,6 +67,15 @@ _ABBR = {"z", "b", "u", "a", "d", "h", "bzw", "usw", "etc", "ca", "dr", "prof", 
          "str", "hrsg", "kap", "abb", "tab", "anm", "mr", "mrs", "ms", "vs", "jr", "sr", "e", "g", "i", "o", "ä"}
 
 
+def _is_remote(p):
+    r"""A path on another machine (\\host\share or //host/share): never opened, Windows would send the login there.
+    The long-path form \\?\C:\... is local."""
+    q = p.replace("/", "\\")
+    if q.startswith("\\\\?\\"):
+        return not (len(q) > 5 and q[5] == ":")
+    return q.startswith("\\\\")
+
+
 def split_sentences(text, max_len=350):
     """Grobe Satztrennung für lange Eingaben (der Client schickt normalerweise einzelne Sätze)."""
     text = re.sub(r"\s+", " ", text).strip()
@@ -251,23 +260,33 @@ class KartoffelboxEngine:
             pass
 
     # -- synthesis -----------------------------------------------------------------------------------------------------
-    def synth(self, text, voice_prompt=None, exaggeration=None, cfg_weight=None, temperature=None, **_):
+    def synth(self, text, voice_prompt=None, exaggeration=None, cfg_weight=None, temperature=None, use_default_prompt=True, **_):
         torch = self.torch
         kw = {}
-        prompt = voice_prompt if voice_prompt and os.path.exists(voice_prompt) else None
-        if prompt is None and os.path.exists(DEFAULT_PROMPT):
+        prompt = None
+        if isinstance(voice_prompt, str) and voice_prompt and not _is_remote(voice_prompt) and os.path.isfile(voice_prompt):
+            prompt = voice_prompt
+        # without a voice of its own (Turbo) the model still takes the default one, even when the built-in voice was asked for
+        if prompt is None and (use_default_prompt or not self.builtin_voice) and os.path.isfile(DEFAULT_PROMPT):
             prompt = DEFAULT_PROMPT
         if prompt is None and not self.builtin_voice:
             raise RuntimeError("Das Turbo-Modell braucht eine Referenzstimme: bitte in den Einstellungen eine WAV-Datei "
                                "wählen oder 'python server.py --make-default-prompt' ausführen (erzeugt voices/default_de.wav).")
         # Referenzstimme nur neu berechnen, wenn sie sich geändert hat (prepare_conditionals ist teuer)
+        prompt_key = None
+        if prompt:
+            try:
+                st = os.stat(prompt)
+                prompt_key = (prompt, st.st_mtime_ns, st.st_size)
+            except OSError:
+                prompt_key = (prompt, 0, 0)
         if "audio_prompt_path" in self._gen_params:
-            if prompt != self._last_prompt:
+            if prompt_key != self._last_prompt:
                 if prompt:
                     kw["audio_prompt_path"] = prompt
                 elif self._builtin_conds is not None:
                     self.model.conds = self._builtin_conds
-                self._last_prompt = prompt
+                self._last_prompt = prompt_key
             elif prompt and getattr(self.model, "conds", None) is None:
                 kw["audio_prompt_path"] = prompt
         if exaggeration is not None and "exaggeration" in self._gen_params:
@@ -333,13 +352,19 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(404, {"error": "not found"})
         try:
             n = int(self.headers.get("Content-Length") or 0)
+            if n < 0 or n > 262144:
+                return self._json(413, {"error": "Anfrage zu groß oder ungültige Content-Length"})
             body = json.loads(self.rfile.read(n).decode("utf-8") or "{}")
+            if not isinstance(body, dict):
+                return self._json(400, {"error": "JSON-Objekt erwartet"})
         except Exception as e:
             return self._json(400, {"error": "ungültiges JSON: %s" % e})
         text = normalize_text(str(body.get("text") or ""))
         if not text:
             return self._json(200, {"sampleRate": self.engine.sr, "pcm": "", "seconds": 0})
         opts = {k: body.get(k) for k in ("voice_prompt", "exaggeration", "cfg_weight", "temperature")}
+        if body.get("use_default_prompt") is False:
+            opts["use_default_prompt"] = False
         t0 = time.time()
         try:
             with self.lock:  # GPU-Synthese seriell
@@ -380,7 +405,7 @@ def make_default_prompt(device, path=DEFAULT_PROMPT):
     if not eng.builtin_voice:
         raise RuntimeError("Das v0.1-Modell hat keine eingebaute Stimme – bitte eine eigene WAV-Datei als Referenz wählen.")
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    pcm, sr = eng.synth(DEFAULT_PROMPT_TEXT, exaggeration=0.4, cfg_weight=0.5)
+    pcm, sr = eng.synth(DEFAULT_PROMPT_TEXT, exaggeration=0.4, cfg_weight=0.5, use_default_prompt=False)
     import wave
     with wave.open(path, "wb") as w:
         w.setnchannels(1)

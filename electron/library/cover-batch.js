@@ -21,6 +21,8 @@ class CoverBatch {
     this.workers = workers;
     this.emit = emit;
     this.active = 0;
+    this.activeBatch = null;
+    this.batchActive = 0;
     this.current = new Map();      // book id → title, the books asked about right now
     this.waiting = false;          // the indexer is busy (it goes first)
     this.engineWait = 0;           // only books for the image search are left, and no engine is free before this
@@ -98,14 +100,17 @@ class CoverBatch {
     if (this.running) this.run();
   }
   /** The indexer became idle: a waiting run goes on. */
-  wake() { if (this.running && !this.active) this.run(); }
+  wake() { if (this.running && (this.activeBatch !== this.data || this.batchActive < this.workers)) this.run(); }
   /** The app quits: the state stays as it is (a running batch continues at the next start). */
   stop() { clearTimeout(this.emitTimer); }
 
   run() {
-    if (!this.running || this.active) return;
-    this.runStart = Date.now();
-    for (let i = 0; i < this.workers; i++) this.worker();
+    const d = this.data;
+    if (!this.running || !d) return;
+    if (this.activeBatch !== d) { this.activeBatch = d; this.batchActive = 0; this.runStart = Date.now(); }
+    else if (!this.runStart) this.runStart = Date.now();
+    const need = this.workers - this.batchActive;
+    for (let i = 0; i < need; i++) this.worker(d);
   }
   /** The next book: from the list, then from the queue for the image search once an engine is free. null: nothing left. */
   async take(d) {
@@ -122,16 +127,16 @@ class CoverBatch {
       await sleep(Math.min(w + 50, 2000));
     }
   }
-  async worker() {
+  async worker(d) {
     this.active++;
+    if (this.activeBatch === d) this.batchActive++;
     const wc = this.wc, lib = wc.library;
     try {
-      while (this.running && !wc.stopped) {
+      while (this.running && !wc.stopped && this.data === d) {
         // the indexer goes first, and the pictures need its window
         if (lib.indexing || lib.queue?.length || !wc.ready()) { if (!this.waiting) { this.waiting = true; this.notify(); } await sleep(2000); continue; }
         if (this.waiting) { this.waiting = false; this.notify(); }
         if (!wc.enabled()) { this.pause(); break; }
-        const d = this.data;
         const next = await this.take(d);
         if (!next) break;
         const id = next.id;
@@ -159,7 +164,10 @@ class CoverBatch {
       wc.log.warn?.('[covers] batch worker', e);
     } finally {
       this.active--;
-      if (!this.active) this.finish();
+      if (this.activeBatch === d) {
+        this.batchActive--;
+        if (this.batchActive <= 0) { this.batchActive = 0; this.finish(d); }
+      }
     }
   }
   /**
@@ -180,8 +188,8 @@ class CoverBatch {
     if (!r.asked) return { later: true };                // the engine was taken by another worker meanwhile
     return { found: !!r.cover, answered: r.answered };
   }
-  finish() {
-    const d = this.data;
+  finish(d = this.data) {
+    if (this.activeBatch !== d) return;
     if (this.runStart) { if (d) d.elapsed = (d.elapsed || 0) + Date.now() - this.runStart; this.runStart = 0; }
     this.current.clear();
     this.waiting = false; this.engineWait = 0;

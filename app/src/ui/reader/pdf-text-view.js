@@ -189,7 +189,7 @@ export async function createTextView(o) {
       });
       const titles = new Set([o.title, ...flat.map((it) => it.label)].filter(Boolean).map(headKey));
       return { outline, body, titles, ranges: sectionRanges(numPages, [...starts]) };
-    })();
+    })().catch((e) => { d.init = null; throw e; });
   }
   const info = await d.init;
   const { ranges } = info;
@@ -197,12 +197,14 @@ export async function createTextView(o) {
   ranges.forEach(([a, b], k) => { for (let p = a; p <= b; p++) sectionOfPage[p] = k; });
   let destroyed = false;
   const listeners = new Set();
+  const building = new Map();
   const lang = (o.lang || 'de').slice(0, 5);
 
   // ---- page models
   function pageModel(p) {
     if (d.models.has(p)) return Promise.resolve(d.models.get(p));
-    if (d.pending.has(p)) return d.pending.get(p);
+    // a job of an earlier, closed view of the same book answers null: this view then builds the page itself
+    if (d.pending.has(p)) return d.pending.get(p).then((m) => m || (destroyed ? null : pageModel(p)));
     const job = (async () => {
       let model;
       const t0 = performance.now();
@@ -213,11 +215,13 @@ export async function createTextView(o) {
         trace(`assemble ${p}`, t1);
         trace(`page ${p}`, t0);
       } catch (e) {
+        if (destroyed) { d.pending.delete(p); return null; }
         console.warn('[reader] text view: page', p + 1, e);
         model = { index: p, w: 595, h: 842, kind: 'image', reason: 'error', blocks: [], notes: [], figures: [], chars: 0 };
       }
-      d.models.set(p, model);
       d.pending.delete(p);
+      if (destroyed) return null;
+      d.models.set(p, model);
       d.modelBytes += 600 + (model.chars || 0) * 4;
       return model;
     })();
@@ -231,6 +235,7 @@ export async function createTextView(o) {
     if (d.lead.has(k)) return d.lead.get(k);
     const first = ranges[k][0];
     const [prev, cur] = await Promise.all([pageModel(first - 1), pageModel(first)]);
+    if (destroyed || !prev || !cur) return false;
     let taken = false;
     if (prev.kind === 'text' && cur.kind === 'text' && prev.blocks.length) {
       const last = prev.blocks[prev.blocks.length - 1];
@@ -297,8 +302,7 @@ export async function createTextView(o) {
   // ---- sections
   async function buildSectionOf(k) {
     if (d.sections.has(k)) { const s = d.sections.get(k); s.used = performance.now(); return s; }
-    if (d.building?.has(k)) return d.building.get(k);
-    d.building ||= new Map();
+    if (building.has(k)) return building.get(k);
     const job = (async () => {
       const [first, last] = ranges[k];
       const pages = [];
@@ -306,7 +310,9 @@ export async function createTextView(o) {
       const next = last + 1 < numPages ? pageModel(last + 1) : null;
       const models = await Promise.all(pages);
       const nextModel = next ? await next : null;
+      if (destroyed || models.some((m) => !m)) { building.delete(k); return null; }
       const skipLead = await leadTaken(k);
+      if (destroyed) { building.delete(k); return null; }
       // the pictures of the section, rendered one after the other (each one renders a page)
       const urls = [], pics = new Map();
       let bytes = 0;
@@ -351,7 +357,7 @@ export async function createTextView(o) {
       const url = URL.createObjectURL(new Blob([doc], { type: 'text/html' }));
       urls.push(url);
       const s = { url, html: doc, urls, bytes, used: performance.now(), pages: [first, last], tookLead };
-      d.building.delete(k);
+      building.delete(k);
       if (destroyed) { for (const u of urls) URL.revokeObjectURL(u); return s; }
       d.sections.set(k, s);
       d.imageBytes += bytes;
@@ -359,8 +365,8 @@ export async function createTextView(o) {
       for (const fn of listeners) { try { fn({ type: 'section', index: k }); } catch {} }
       return s;
     })();
-    d.building.set(k, job);
-    job.catch(() => d.building.delete(k));
+    building.set(k, job);
+    job.catch(() => building.delete(k));
     return job;
   }
   /** the pictures over budget go, oldest first, never the shown section and its neighbours */

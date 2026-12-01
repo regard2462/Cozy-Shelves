@@ -48,6 +48,7 @@ class MainActivity : ComponentActivity() {
   internal lateinit var folders: Folders
   private val handler = Handler(Looper.getMainLooper())
   private var resumed = false
+  private var webDestroyed = false
   private var pendingPick: String? = null
   private var fileChooser: ValueCallback<Array<Uri>>? = null
   internal var debugReceiver: BroadcastReceiver? = null
@@ -74,10 +75,11 @@ class MainActivity : ComponentActivity() {
   }
 
   // JavaScript timers stop a moment after the page went to the background, once its flush had time to run
-  private val pauseTimers = Runnable { if (!resumed) webView.pauseTimers() }
+  private val pauseTimers = Runnable { if (!resumed && !webDestroyed) webView.pauseTimers() }
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    pendingPick = savedInstanceState?.getString(STATE_PENDING_PICK)
     immersive()
     setContentView(R.layout.activity_main)
     webView = findViewById(R.id.web)
@@ -85,9 +87,10 @@ class MainActivity : ComponentActivity() {
     folders = Folders(this)
 
     WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
+    val booksHandler = BooksPathHandler(folders)
     val assets = WebViewAssetLoader.Builder()
       .addPathHandler("/assets/", WebAssetsHandler(this))
-      .addPathHandler("/books/", BooksPathHandler(folders))
+      .addPathHandler("/books/", booksHandler)
       .build()
 
     webView.settings.apply {
@@ -114,8 +117,15 @@ class MainActivity : ComponentActivity() {
     webView.addJavascriptInterface(BooksBridge(this, folders), "AndroidBooks")
 
     webView.webViewClient = object : WebViewClient() {
-      override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
-        assets.shouldInterceptRequest(request.url)
+      override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+        // the books are answered here and not by the asset loader: only the request has the Range header
+        val u = request.url
+        if (u.scheme == "https" && u.host == HOST && u.path?.startsWith("/books/") == true && request.method.equals("GET", ignoreCase = true)) {
+          val range = request.requestHeaders?.entries?.firstOrNull { it.key.equals("Range", ignoreCase = true) }?.value
+          return booksHandler.handleRequest(u.path!!.removePrefix("/books/"), range)
+        }
+        return assets.shouldInterceptRequest(u)
+      }
 
       // links to the outside open in the system's browser; the page itself stays in the WebView, and its own frames
       // (the reader's sections are blob: documents in iframes, pictures come as data:) load as they are: answering
@@ -123,8 +133,8 @@ class MainActivity : ComponentActivity() {
       override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
         val u = request.url
         val scheme = u.scheme ?: ""
-        if (!request.isForMainFrame || u.host == HOST || scheme == "blob" || scheme == "data" || scheme == "about") return false
-        if (scheme == "http" || scheme == "https") openExternal(u.toString())
+        if ((scheme == "https" && u.host == HOST) || scheme == "blob" || scheme == "data" || scheme == "about") return false
+        if (request.isForMainFrame && (scheme == "http" || scheme == "https")) openExternal(u.toString())
         return true
       }
 
@@ -136,6 +146,7 @@ class MainActivity : ComponentActivity() {
       override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
         // the renderer died (out of memory, a graphics crash): the activity is built again with a fresh WebView
         Log.w(TAG, "render process gone, crashed=" + detail.didCrash())
+        webDestroyed = true
         (view.parent as? android.view.ViewGroup)?.removeView(view)
         view.destroy()
         handler.post { recreate() }
@@ -174,7 +185,10 @@ class MainActivity : ComponentActivity() {
 
   /** JavaScript in the page, the result (JSON) to `then` on the main thread. */
   fun evaluate(js: String, then: ((String) -> Unit)? = null) {
-    runOnUiThread { webView.evaluateJavascript(js) { r -> then?.invoke(r ?: "null") } }
+    runOnUiThread {
+      if (webDestroyed) { then?.invoke("null"); return@runOnUiThread }
+      webView.evaluateJavascript(js) { r -> then?.invoke(r ?: "null") }
+    }
   }
 
   fun pickFolder(requestId: String) {
@@ -191,6 +205,12 @@ class MainActivity : ComponentActivity() {
     val o = JSONObject().put("requestId", requestId)
     if (entry != null) o.put("key", entry.key).put("name", entry.name) else o.put("key", JSONObject.NULL).put("name", JSONObject.NULL)
     evaluate("window.__cozyshelvesWeb && window.__cozyshelvesWeb.androidFolder && window.__cozyshelvesWeb.androidFolder($o)")
+  }
+
+  /** The listing of a folder (JSON array text, or null) for the waiting request of the page; the JSON is a valid JS literal. */
+  internal fun deliverListing(requestId: String, filesJson: String?) {
+    val id = JSONObject.quote(requestId)
+    evaluate("window.__cozyshelvesWeb && window.__cozyshelvesWeb.androidListing && window.__cozyshelvesWeb.androidListing({ requestId: $id, files: ${filesJson ?: "null"} })")
   }
 
   fun keepScreenOn(on: Boolean) {
@@ -232,22 +252,31 @@ class MainActivity : ComponentActivity() {
     }
   }
 
+  override fun onSaveInstanceState(outState: Bundle) {
+    super.onSaveInstanceState(outState)
+    pendingPick?.let { outState.putString(STATE_PENDING_PICK, it) }
+  }
+
   override fun onResume() {
     super.onResume()
     resumed = true
     handler.removeCallbacks(pauseTimers)
-    webView.resumeTimers()
-    webView.onResume()
+    if (!webDestroyed) {
+      webView.resumeTimers()
+      webView.onResume()
+    }
     immersive()
   }
 
   override fun onPause() {
     resumed = false
-    // everything the page has not written yet (IndexedDB writes are gathered for 2.5 s) goes out now
-    webView.evaluateJavascript("window.__cozyshelvesWeb&&window.__cozyshelvesWeb.flush&&window.__cozyshelvesWeb.flush()", null)
-    // the page sees document.hidden and rests the world; the timers follow once the flush had its moment
-    webView.onPause()
-    handler.postDelayed(pauseTimers, 500)
+    if (!webDestroyed) {
+      // everything the page has not written yet (IndexedDB writes are gathered for 2.5 s) goes out now
+      webView.evaluateJavascript("window.__cozyshelvesWeb&&window.__cozyshelvesWeb.flush&&window.__cozyshelvesWeb.flush()", null)
+      // the page sees document.hidden and rests the world; the timers follow once the flush had its moment
+      webView.onPause()
+      handler.postDelayed(pauseTimers, 500)
+    }
     super.onPause()
   }
 
@@ -255,6 +284,13 @@ class MainActivity : ComponentActivity() {
     debugReceiver?.let { try { unregisterReceiver(it) } catch (_: Exception) {} }
     debugReceiver = null
     handler.removeCallbacksAndMessages(null)
+    if (!webDestroyed) {
+      webDestroyed = true
+      try { webView.removeJavascriptInterface("AndroidBooks") } catch (_: Exception) {}
+      try { webView.stopLoading() } catch (_: Exception) {}
+      (webView.parent as? android.view.ViewGroup)?.removeView(webView)
+      try { webView.destroy() } catch (_: Exception) {}
+    }
     super.onDestroy()
   }
 
@@ -276,6 +312,7 @@ class MainActivity : ComponentActivity() {
   }
 
   companion object {
+    private const val STATE_PENDING_PICK = "pendingPick"
     const val TAG = "CozyShelves"
     const val WEB_TAG = "CozyWeb"
     const val HOST = "appassets.androidplatform.net"

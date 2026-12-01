@@ -103,10 +103,30 @@ async function indexFoliate(job) {
   return { metadata, pageCount, textSample: text, cover: cover?.dataUrl || null, coverColor: cover?.color || null, coverGenerated: !!cover?.generated, coverStats: cover?.stats || null };
 }
 
+// One pdf.js worker for many books: starting a worker per document cost more than reading most books. It is renewed
+// every WORKER_BOOKS books (the memory of a long run goes with it), and when a book starts while an earlier one is
+// still running: the earlier one hung past its watchdog and must not hold up the worker of the next.
+const WORKER_BOOKS = 30;
+let pdfWorkerNow = null, pdfWorkerBooks = 0, pdfRunning = 0;
+function pdfWorker(lib) {
+  if (pdfWorkerNow && (pdfWorkerNow.destroyed || pdfWorkerBooks >= WORKER_BOOKS || pdfRunning > 1)) {
+    try { pdfWorkerNow.destroy(); } catch {}
+    pdfWorkerNow = null;
+  }
+  if (!pdfWorkerNow) { pdfWorkerNow = new lib.PDFWorker({ name: 'cozy-index' }); pdfWorkerBooks = 0; }
+  pdfWorkerBooks++;
+  return pdfWorkerNow;
+}
+
 async function indexPdf(job) {
+  pdfRunning++;
+  try { return await readPdf(job); } finally { pdfRunning--; }
+}
+
+async function readPdf(job) {
   const lib = await getPdfjs();
   const src = job.file ? { data: new Uint8Array(await job.file.arrayBuffer()) } : { url: job.url, disableAutoFetch: true, disableStream: false };
-  const task = lib.getDocument({ ...src, cMapUrl: VENDOR + 'vendor/pdfjs/cmaps/', cMapPacked: true, standardFontDataUrl: VENDOR + 'vendor/pdfjs/standard_fonts/' });
+  const task = lib.getDocument({ worker: pdfWorker(lib), ...src, cMapUrl: VENDOR + 'vendor/pdfjs/cmaps/', cMapPacked: true, standardFontDataUrl: VENDOR + 'vendor/pdfjs/standard_fonts/' });
   const pdf = await task.promise;
   const meta = await pdf.getMetadata().catch(() => ({ info: {} }));
   const info = meta.info || {};

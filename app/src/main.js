@@ -116,6 +116,8 @@ async function main() {
     onLand: (impact) => audio.footstep({ landing: true, impact }),
     onPurr: (on) => { if (on) audio.sfx('purr', { loop: true, volume: 0.4 }); else audio.stopSfx?.('purr'); },
     onSfx: (name) => audio.sfx(name),
+    // a frog drops into the lake: the plop comes from the water where it fell
+    onSplash: (x, z, size) => audio.splash(x, z, size),
     // a lamp switched off or on by hand: the settings remember every lamp that is off (world/lamp-switch.js)
     onLamps: (ids) => { api.settings.set({ lampsOff: ids }).catch(() => {}); },
     coverUrl: (id) => { const b = world?.booksById?.[id]; return b?.hasCover === false ? null : api.library.coverUrl(id, b?.coverVersion); },

@@ -41,7 +41,9 @@ export async function mount(container, ctx, params = {}) {
     const cover = coverUrl ? h('img', { src: coverUrl, alt: '', onerror: (e) => e.target.replaceWith(coverFallback()) }) : coverFallback();
     const facts = [];
     if (book.pageCount) facts.push(T('{n} Seiten', '{n} pages', { n: book.pageCount }));
-    facts.push(FORMAT_LABEL[book.format] || (book.format || '').toUpperCase());
+    // a calibre book names its other formats; a file read through calibre says what it really is (.lit, .pdb …)
+    const fmt = book.sourceFormat ? book.sourceFormat.toUpperCase() : (FORMAT_LABEL[book.format] || (book.format || '').toUpperCase());
+    facts.push(book.altFormats?.length ? `${fmt} (+${book.altFormats.map((x) => x.toUpperCase()).join(', ')})` : fmt);
     if (book.language) facts.push(LANG_LABEL[book.language.slice(0, 2)]?.[lang()] || book.language);
     if (book.year) facts.push(String(book.year));
     // publisher and series, also those the book catalogues filled in (web-covers.js)

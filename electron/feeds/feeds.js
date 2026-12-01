@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const RssParser = require('rss-parser');
 const C = require('./common');
+const { ORDER, hook } = require('../shutdown');
 const { CATEGORIES, FEEDS, migrateCategoryId } = require('./feedlist');
 
 const FEED_TTL = 20 * 60 * 1000;
@@ -368,6 +369,8 @@ function register(ctx) {
     try { ({ protocol } = require('electron')); } catch { return; }
     if (!protocol || typeof protocol.handle !== 'function') return;
     try {
+      const imgInflight = new Map();
+      let tmpSeq = 0;
       protocol.handle('img', async (request) => {
         try {
           const enc = new URL(request.url).pathname.split('/').filter(Boolean).pop() || '';
@@ -381,16 +384,26 @@ function register(ctx) {
             try { type = fs.readFileSync(metaFile, 'utf8') || type; } catch {}
             return new Response(fs.readFileSync(file), { status: 200, headers: { 'Content-Type': type, 'Cache-Control': 'max-age=86400' } });
           }
-          const r = await perHost(new URL(target).host, () => C.fetchRaw(target, { timeout: 30000, maxBytes: IMAGE_MAX_BYTES, headers: { Accept: 'image/*,*/*;q=0.8' } }));
-          if (!r.ok) return new Response('Upstream ' + r.status, { status: 502 });
-          const type = (r.contentType || '').split(';')[0].trim() || 'image/jpeg';
-          if (!IMG_TYPES.test(type)) return new Response('Not an image', { status: 415 });
-          try {
-            fs.mkdirSync(imageDir, { recursive: true });
-            fs.writeFileSync(file + '.tmp', r.buffer); fs.renameSync(file + '.tmp', file);
-            fs.writeFileSync(metaFile, type);
-          } catch {}
-          return new Response(r.buffer, { status: 200, headers: { 'Content-Type': type, 'Cache-Control': 'max-age=86400' } });
+          let p = imgInflight.get(key);
+          if (!p) {
+            p = (async () => {
+              const r = await perHost(new URL(target).host, () => C.fetchRaw(target, { timeout: 30000, maxBytes: IMAGE_MAX_BYTES, headers: { Accept: 'image/*,*/*;q=0.8' } }));
+              if (!r.ok) return { status: 502, body: 'Upstream ' + r.status };
+              const type = (r.contentType || '').split(';')[0].trim() || 'image/jpeg';
+              if (!IMG_TYPES.test(type)) return { status: 415, body: 'Not an image' };
+              try {
+                fs.mkdirSync(imageDir, { recursive: true });
+                const tmp = `${file}.${process.pid}-${++tmpSeq}.tmp`;
+                fs.writeFileSync(tmp, r.buffer); fs.renameSync(tmp, file);
+                fs.writeFileSync(metaFile, type);
+              } catch {}
+              return { status: 200, buffer: r.buffer, type };
+            })().finally(() => imgInflight.delete(key));
+            imgInflight.set(key, p);
+          }
+          const got = await p;
+          if (got.status !== 200) return new Response(got.body, { status: got.status });
+          return new Response(got.buffer, { status: 200, headers: { 'Content-Type': got.type, 'Cache-Control': 'max-age=86400' } });
         } catch (e) {
           return new Response('Image proxy failed: ' + e.message, { status: 502 });
         }
@@ -570,7 +583,11 @@ function register(ctx) {
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const art = extractArticle(r.text, r.url || url);
     if (!art || art.textContent.length < 200) {
-      if (item) { const fb = articleFromItem({ ...item, content: item.content || `<p>${item.summary}</p>` }, feed); fb.partial = true; fb.source = 'summary'; return fb; }
+      if (item) {
+        const esc = (s) => String(s || '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+        const fb = articleFromItem({ ...item, content: item.content || `<p>${esc(item.summary)}</p>` }, feed);
+        fb.partial = true; fb.source = 'summary'; return fb;
+      }
       throw new Error('Artikeltext konnte nicht extrahiert werden / could not extract article text');
     }
     if (item) { art.title = art.title || item.title; art.image = art.image || item.image; art.published = art.published || item.date; art.byline = art.byline || item.author; art.siteName = art.siteName || feed?.title || null; }
@@ -671,7 +688,7 @@ function register(ctx) {
     return true;
   });
 
-  app.on('before-quit', () => { try { state.flush(); } catch {} });
+  hook(ctx.onShutdown, app)('feeds:state', () => state.flush(), { order: ORDER.FLUSH });
 }
 
 module.exports = { register, parseFeedXml, parseTagesschau, tsBlocksToHtml, extractArticle, articleFromItem, analyseFeed, discoverFeedUrl, feedError, normalizeItem, pickMediaImage, FULLTEXT_MIN };

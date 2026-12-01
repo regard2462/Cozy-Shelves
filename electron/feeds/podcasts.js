@@ -2,6 +2,7 @@
 const path = require('path');
 const RssParser = require('rss-parser');
 const C = require('./common');
+const { ORDER, hook } = require('../shutdown');
 const { feedError } = require('./feeds');
 
 const EPISODE_TTL = 30 * 60 * 1000;
@@ -267,8 +268,11 @@ function register(ctx) {
     let sub = { feedUrl, title: meta?.title || feedUrl, author: meta?.author || null, artwork: meta?.artwork || null, homepage: meta?.homepage || null, addedAt: Date.now() };
     try { const res = await loadEpisodes(feedUrl); sub = { ...sub, title: meta?.title || res.show.title, author: sub.author || res.show.author, artwork: sub.artwork || res.show.artwork, homepage: sub.homepage || res.show.link, episodeCount: res.episodes.length }; }
     catch (err) { if (!meta?.title) throw err; sub.error = err.message; }
-    list.push(sub);
-    store.set('subs', list);
+    const fresh = [...subs()];
+    const existing = fresh.find((s) => s.feedUrl === feedUrl);
+    if (existing) return existing;
+    fresh.push(sub);
+    store.set('subs', fresh);
     return sub;
   });
 
@@ -316,7 +320,7 @@ function register(ctx) {
     return positions[episodeId];
   });
 
-  app.on('before-quit', () => { try { store.flush(); } catch {} });
+  hook(ctx.onShutdown, app)('podcasts:store', () => store.flush(), { order: ORDER.FLUSH });
 }
 
 module.exports = { register, parsePodcastXml, closeTruncatedFeed, migrateSubscriptions, MOVED_FEEDS, parseOpml, buildOpml, parseDuration, mapItunesResult, CURATED, TOPICS, LEGACY_TOPIC_MAP, PODCAST_MAX_BYTES };

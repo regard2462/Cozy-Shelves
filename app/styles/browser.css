@@ -160,6 +160,7 @@
 .br-rd-title { margin: 0 0 .35em; font-family: var(--font-serif-display); font-size: 2.05em; line-height: 1.08; font-weight: 600; text-align: left; hyphens: manual; overflow-wrap: break-word; }
 .br-panel[data-theme="eink"] .br-rd-title, .br-panel[data-theme="eink"] .br-rd-body :is(h2, h3, h4) { font-family: var(--rd-font); font-weight: 700; }
 .br-rd-byline { margin: 0 0 .2em; font-style: italic; color: var(--br-ink-2); }
+.br-rd-offline { margin: 0 0 .3em; font-size: .78em; color: var(--br-accent); }
 .br-rd-meta { margin: 0; padding-bottom: .9em; border-bottom: 1px solid var(--br-line-strong); font-size: .78em; color: var(--br-ink-3); }
 .br-rd-body { overflow-wrap: break-word; }
 .br-rd-body p { margin: 0 0 .75em; }
@@ -291,6 +292,14 @@
 .br-mitem-key { font-size: 12.5px; color: var(--br-ink-3); white-space: nowrap; }
 .br-mitem-check { color: var(--br-accent); }
 .br-msep { height: 1px; margin: 4px 8px; background: var(--br-line); }
+.br-toc h3 { margin: 2px 0 6px; font: 700 11.5px var(--font-body); letter-spacing: .1em; text-transform: uppercase; color: var(--br-ink-3); }
+.br-toc-list { display: flex; flex-direction: column; }
+.br-toc-item { display: block; width: 100%; padding: 7px 10px; border: 0; border-left: 3px solid transparent; border-radius: 6px; background: transparent; color: var(--br-ink-2); font: inherit; font-size: 14px; line-height: 1.3; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.br-toc-item.l3 { padding-left: 24px; font-size: 13.5px; }
+.br-toc-item:hover { background: var(--br-hover); color: var(--br-ink); }
+.br-toc-item.on { border-left-color: var(--br-accent); color: var(--br-ink); font-weight: 600; background: var(--br-hover); }
+.br-off-mark { display: inline-flex; vertical-align: -3px; margin-right: 5px; color: var(--br-accent); }
+.br-off-mark .br-ico { width: 14px; height: 14px; }
 .br-toggles h3 { margin: 2px 0 8px; font: 700 11.5px var(--font-body); letter-spacing: .1em; text-transform: uppercase; color: var(--br-ink-3); }
 .br-srow { display: flex; align-items: center; gap: 12px; padding: 8px 2px; cursor: pointer; border-bottom: 1px solid var(--br-line); }
 .br-srow:last-child { border-bottom: 0; }

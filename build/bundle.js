@@ -32,6 +32,9 @@ const opts = {
   format: 'esm',
   splitting: true,
   sourcemap: true,
+  // whitespace and syntax only, as in build/web.js: names stay for Function#name, guest.js source text and readable traces
+  minifyWhitespace: !watch,
+  minifySyntax: !watch,
   target: ['chrome132'],
   logLevel: 'info',
   // foliate-js is loaded unbundled at runtime (dynamic import with a URL string)

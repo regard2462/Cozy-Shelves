@@ -629,7 +629,9 @@ export async function mount(container, ctx, params = {}) {
   }
 
   /* ---------- chess pane ---------- */
+  let chessSeq = 0;
   async function toggleChess(force) {
+    const seq = ++chessSeq;
     const open = force ?? els.chess.classList.contains('hidden');
     els.chess.classList.toggle('hidden', !open);
     els.root.classList.toggle('rd-with-chess', open);
@@ -640,14 +642,17 @@ export async function mount(container, ctx, params = {}) {
       els.chess.append(h('div.rd-chess-loading', T('Schachbrett wird geladen …', 'Loading chess board …')));
       try {
         const mod = await import('../chess/chess-panel.js');
+        if (R.closed || seq !== chessSeq || els.chess.classList.contains('hidden')) return;
         if (typeof mod.createChessSidebar !== 'function') throw new Error('createChessSidebar missing');
         clear(els.chess);
-        R.chess = await mod.createChessSidebar(els.chess, ctx, { bookId: id, location: placeNow(), book: R.record, onSnip: () => R.snip.begin() });
-        R.chess = R.chess || {};
+        const inst = await mod.createChessSidebar(els.chess, ctx, { bookId: id, location: placeNow(), book: R.record, onSnip: () => R.snip.begin() });
+        if (R.closed || seq !== chessSeq || els.chess.classList.contains('hidden')) { try { inst?.destroy?.(); } catch {} return; }
+        R.chess = inst || {};
         // the diagram templates of this computer, prepared while the reader idles (the first snip is then quick)
         const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 1500));
         idle(() => { if (!R.closed) import('../chess/diagram/templates.js').then((m) => m.loadTemplates()).catch(() => {}); }, { timeout: 4000 });
       } catch (e) {
+        if (R.closed || seq !== chessSeq) return;
         console.warn('[reader] chess sidebar unavailable', e);
         clear(els.chess);
         els.chess.append(h('div.rd-chess-fallback', h('div.rd-chess-fallback-icon', '♞'), h('div', T('Das Schachbrett ist noch nicht verfügbar.', 'The chess board is not available yet.')), h('button.btn.small', { onclick: () => toggleChess(false) }, T('Schließen', 'Close'))));
@@ -795,7 +800,11 @@ export async function mount(container, ctx, params = {}) {
       const src = doc.html != null ? { html: doc.html } : { text: doc.text || '' };
       const docUrl = doc.url || target;
       const fbook = makeTextBook(src, { title: doc.title, author: doc.author, language: doc.language || '', format: 'html', baseHref: docUrl });
-      if (!opts.replace) { nav.back.push(snapshot()); trimStack(); nav.fwd.length = 0; }
+      if (!opts.replace) {
+        nav.back.push(snapshot()); trimStack();
+        for (const e of nav.fwd) if (e.owned && e.fbook !== R.fbook) { try { e.fbook?.destroy?.(); } catch {} }
+        nav.fwd.length = 0;
+      }
       await showBook(fbook, {
         record: { id: null, title: webTitle(doc, docUrl), author: doc.author || '', format: 'html', language: doc.language || '', bookmarks: [], annotations: [], positions: [], _dev: true },
         title: webTitle(doc, docUrl), author: doc.author || '', lang: (doc.language || '').slice(0, 2).toLowerCase() || R.lang,
@@ -870,7 +879,14 @@ export async function mount(container, ctx, params = {}) {
     R.CFI = CFI; R.Overlayer = Overlayer;
     let record = null;
     if (id) { try { record = await api.library.book(id); } catch (e) { console.warn(e); } }
-    let url = params.url || (id ? await api.library.bookUrl(id).catch(() => null) : null);
+    // a .lit, .pdb … is converted through calibre on its first opening: the loading text follows the conversion
+    let offConvert = null;
+    if (id && record?.sourceFormat && !params.url) {
+      showLoading(T('Wird mit calibre umgewandelt …', 'Converting with calibre …'));
+      offConvert = api.on?.('library:convert', (m) => { if (m?.id === id && m.state === 'progress') showLoading(T('Wird mit calibre umgewandelt … {p} %', 'Converting with calibre … {p}%', { p: m.percent })); }) || null;
+    }
+    let url;
+    try { url = params.url || (id ? await api.library.bookUrl(id).catch((e) => { if (record?.sourceFormat) throw e; return null; }) : null); } finally { try { offConvert?.(); } catch { /* gone */ } }
     if (!record) record = { id: id || null, title: '', author: '', format: extOf(url) || 'txt', bookmarks: [], annotations: [], positions: [], _dev: !id };
     record.bookmarks ||= []; record.annotations ||= []; record.positions ||= [];
     R.record = record;
@@ -935,6 +951,7 @@ export async function mount(container, ctx, params = {}) {
       if (fileBase && src.html) { src = { ...src, html: await localizeResources(src.html, fileBase, api) }; R.baseHref = fileBase; }
       fbook = makeTextBook(src, { title: record.title || src.title, author: record.author, language: record.language, format, baseHref: fileBase || (format === 'html' && url ? url : null) });
     }
+    if (R.closed) { try { fbook?.destroy?.(); } catch {} return; }
     if (fbook.rendition?.layout === 'pre-paginated' && (settings.columns || 2) === 1) fbook.rendition.spread = 'none';
     R.fbook = fbook;
     R.title = record.title || str(fbook.metadata?.title) || T('Ohne Titel', 'Untitled');
@@ -948,6 +965,7 @@ export async function mount(container, ctx, params = {}) {
     const textStart = await R.tvs.initial(target);
     if (R.closed) return;
     await view.open(textStart ? textStart.book : fbook);
+    if (R.closed) return;
     if (textStart) target = textStart.target;
     R.isFixed = !!view.isFixedLayout;
     applySettings();
@@ -955,6 +973,7 @@ export async function mount(container, ctx, params = {}) {
     renderTicks();
     try { await view.init({ lastLocation: target, showTextStart: !target }); }
     catch (e) { console.warn('[reader] init at last location failed', e); try { await view.init({}); } catch {} }
+    if (R.closed) return;
     R.hit.afterOpen();
     if (R.isFixed && !R.record._dev && record.format === 'pdf') {
       // the first times: the offer of the text view, else the note about highlights in PDFs

@@ -312,7 +312,12 @@ function createPlayer() {
     }).catch(() => false);
   }
 
+  let pendingSeekHandler = null;
+  function clearPendingSeek() {
+    if (pendingSeekHandler) { video.removeEventListener('loadedmetadata', pendingSeekHandler); pendingSeekHandler = null; }
+  }
   function teardownSource() {
+    clearPendingSeek();
     if (hls) { try { hls.destroy(); } catch {} hls = null; }
     try { video.pause(); } catch {}
     video.srcObject = null;
@@ -444,10 +449,11 @@ function createPlayer() {
     }
   }
 
-  function seekWhenReady(sec) {
-    const go = () => { try { video.currentTime = sec; } catch {} };
+  function seekWhenReady(sec, my = token) {
+    clearPendingSeek();
+    const go = () => { clearPendingSeek(); if (my !== token) return; try { video.currentTime = sec; } catch {} };
     if (video.readyState >= 1) go();
-    else video.addEventListener('loadedmetadata', go, { once: true });
+    else { pendingSeekHandler = go; video.addEventListener('loadedmetadata', go, { once: true }); }
   }
 
   // ---- 'audio' mode: switch to the smallest quality after a while ------------------------------------
@@ -570,7 +576,7 @@ function createPlayer() {
         await loadSource(item, undefined, my);
         if (my !== token) return;
         setTrack(subtitleTrackUrl(item));
-        if (startAt > 1 && !item.live) seekWhenReady(startAt);
+        if (startAt > 1 && !item.live) seekWhenReady(startAt, my);
         // a podcast or a reading was started while the film was still loading: it stays loaded but paused
         if (heldToken === my) { st.buffering = false; emit(true); return; }
         await startPlayback();

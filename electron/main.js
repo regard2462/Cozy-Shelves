@@ -4,6 +4,8 @@ const fs = require('fs');
 const { Readable } = require('stream');
 const { getSettings, deepMerge, themeOf, THEME_BG, THEMES } = require('./settings');
 const { Library } = require('./library/library');
+const shutdown = require('./shutdown');
+const { APP_UA } = require('./net-util');
 
 const APP_DIR = path.normalize(path.join(__dirname, '..', 'app'));
 const isDev = !app.isPackaged;
@@ -65,6 +67,11 @@ let mainWin = null;
 let indexerWin = null;
 let settings, library;
 const allowedRoots = new Set();
+const streams = new Map();
+function abortAllStreams() {
+  for (const ctrl of streams.values()) { try { ctrl.abort(); } catch {} }
+  streams.clear();
+}
 
 const MIME = { '.html': 'text/html', '.htm': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.wasm': 'application/wasm', '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.wav': 'audio/wav', '.flac': 'audio/flac', '.m4a': 'audio/mp4', '.opus': 'audio/ogg', '.pdf': 'application/pdf', '.epub': 'application/epub+zip', '.txt': 'text/plain', '.md': 'text/markdown', '.xml': 'application/xml', '.bcmap': 'application/octet-stream', '.pfb': 'application/octet-stream', '.mp4': 'video/mp4', '.webm': 'video/webm' };
 const mimeOf = (p) => MIME[path.extname(p).toLowerCase()] || 'application/octet-stream';
@@ -103,7 +110,7 @@ function serveFile(filePath, request) {
 function isInside(p, root) {
   const a = path.normalize(p), b = path.normalize(root);
   const rel = path.relative(b, a);
-  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+  return rel === '' || (rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel));
 }
 const inAllowedRoot = (p) => [...allowedRoots].some((r) => { try { return isInside(p, r); } catch { return false; } });
 
@@ -195,7 +202,7 @@ function createMainWindow() {
   mainWin.loadURL('app://lesesaal/index.html' + (process.env.COZYSHELVES_QUERY ? '?' + process.env.COZYSHELVES_QUERY : ''));
   // closing the window ends the app: the hidden indexer window would keep the process alive otherwise, invisible, holding
   // the single-instance lock, and every later start ended at once (0.5 and 0.6.0 stayed in the background like that)
-  mainWin.on('closed', () => { mainWin = null; if (!app.isQuitting) app.quit(); });
+  mainWin.on('closed', () => { mainWin = null; abortAllStreams(); if (!app.isQuitting) app.quit(); });
   // no second window is ever opened: links from the app go to the in-app browser panel, and the guest
   // pages inside it may not pop anything up at all
   // window.open / target=_blank in the app: shown in the in-app reading browser (the explicit
@@ -301,21 +308,26 @@ function hardenSessions() {
 }
 
 function broadcast(channel, payload) {
+  // every module that announces the settings (audiobooks, tts …) goes through here: the page never gets the OPDS password
+  if (channel === 'settings:changed') payload = require('./catalog/opds-secret').redact(payload);
   if (mainWin && !mainWin.isDestroyed()) mainWin.webContents.send(channel, payload);
 }
 
 // --- IPC --------------------------------------------------------------------
 function registerIpc() {
   // settings
-  ipcMain.handle('settings:get', () => settings.get());
+  // the password of the own OPDS catalogue is sealed on the way in and never handed to the page (catalog/opds-secret.js)
+  const opdsSecret = require('./catalog/opds-secret');
+  ipcMain.handle('settings:get', () => opdsSecret.redact(settings.get()));
   ipcMain.handle('settings:set', (e, patch) => {
     const d = settings.get();
     const before = themeOf(d);
-    deepMerge(d, patch); settings.set(d);
+    deepMerge(d, opdsSecret.sealPatch(patch)); settings.set(d);
     const theme = themeOf(d);
     if (theme !== before && mainWin && !mainWin.isDestroyed()) { try { mainWin.setBackgroundColor(THEME_BG[theme]); } catch {} }
-    broadcast('settings:changed', d);
-    return d;
+    const shown = opdsSecret.redact(d);
+    broadcast('settings:changed', shown);
+    return shown;
   });
   // app/theme-boot.js asks synchronously while <head> is parsed: the appearance is set before the first paint
   ipcMain.on('ui:theme-sync', (e) => { try { e.returnValue = themeOf(settings.get()); } catch { e.returnValue = null; } });
@@ -341,6 +353,16 @@ function registerIpc() {
     library.scanAll();
     return folders;
   });
+  // calibre (library/calibre.js, calibre-tools.js): the libraries found, the program that converts other formats, the departments of a folder
+  ipcMain.handle('calibre:info', () => library.calibreInfo());
+  ipcMain.handle('calibre:setGroup', (e, folderPath, by) => library.setCalibreGroup(folderPath, by));
+  ipcMain.handle('calibre:setPath', (e, p) => {
+    const cur = settings.get('calibre') || {};
+    settings.set('calibre', { ...cur, path: String(p || '').trim().slice(0, 500) });
+    library.converter.found = undefined;
+    library.scanAll();
+    return library.calibreInfo();
+  });
   ipcMain.handle('library:book', (e, id) => library.getBook(id));
   ipcMain.handle('library:update', (e, id, patch) => library.updateBook(id, patch));
   ipcMain.handle('library:setDepartment', (e, id, dep, shelf) => library.setDepartment(id, dep, shelf));
@@ -353,12 +375,14 @@ function registerIpc() {
   ipcMain.handle('library:markRead', (e, id, read) => library.markRead(id, read));
   ipcMain.handle('library:search', (e, q, opts) => library.search(q, opts));
   ipcMain.handle('library:searchText', (e, q) => library.searchText(q));
-  ipcMain.handle('library:bookUrl', (e, id) => {
+  ipcMain.handle('library:bookUrl', async (e, id) => {
+    // a .lit, .pdb … is converted through an installed calibre on its first opening (library.ensureReadable); progress goes out as library:convert
+    await library.ensureReadable(id);
     const p = library.getBookPath(id);
     if (!p) return null;
     const b = library.getBook(id);
     // HTML books are served through lfile so that relative resources resolve
-    if (b.format === 'html') return lfileUrl(p);
+    if (b?.format === 'html') return lfileUrl(p);
     return `book://${id}/${encodeURIComponent(path.basename(p))}`;
   });
   const BINARY_FORMATS = new Set(['epub', 'pdf', 'mobi', 'azw', 'azw3', 'cbz', 'cbr', 'djvu', 'zip', 'doc', 'odt', 'jpg', 'png']);
@@ -385,7 +409,7 @@ function registerIpc() {
     if (b.format === 'md') { const { marked } = require('marked'); return { html: marked.parse(text), title: b.title }; }
     return { text, title: b.title };
   });
-  ipcMain.handle('library:revealFile', (e, id) => { const p = library.getBookPath(id); if (p) shell.showItemInFolder(p); });
+  ipcMain.handle('library:revealFile', (e, id) => { const p = library.getSourcePath(id); if (p) shell.showItemInFolder(p); });
 
   // indexer results
   ipcMain.handle('indexer:result', (e, id, result) => { library.onIndexResult(id, result); return true; });
@@ -439,7 +463,13 @@ function registerIpc() {
     const dir = path.join(app.getPath('userData'), 'paintings');
     if (!fs.existsSync(dir)) return [];
     allowedRoots.add(dir);
-    return fs.readdirSync(dir).filter((f) => f.endsWith('.png')).map((f) => ({ path: path.join(dir, f), name: f, url: lfileUrl(path.join(dir, f)), mtime: fs.statSync(path.join(dir, f)).mtimeMs })).sort((a, b) => b.mtime - a.mtime);
+    const out = [];
+    for (const f of fs.readdirSync(dir)) {
+      if (!f.endsWith('.png')) continue;
+      const p = path.join(dir, f);
+      try { out.push({ path: p, name: f, url: lfileUrl(p), mtime: fs.statSync(p).mtimeMs }); } catch {}
+    }
+    return out.sort((a, b) => b.mtime - a.mtime);
   });
   ipcMain.handle('files:deletePainting', (e, p) => {
     const dir = path.join(app.getPath('userData'), 'paintings');
@@ -481,16 +511,18 @@ function registerIpc() {
     // generic fetch proxy for the renderer (avoids CORS for public APIs); returns text.
     // http/https only: file://, app://, book:// … would turn this into a local file reader.
     if (!isWebUrl(url)) return { ok: false, status: 0, error: 'Nur http(s)-Adressen sind erlaubt' };
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), Math.max(1000, Math.min(120000, Number(opts?.timeoutMs) || 30000)));
     try {
-      const res = await net.fetch(url, { method: opts?.method || 'GET', headers: { 'User-Agent': 'CozyShelves/0.1 (personal library app)', ...(opts?.headers || {}) }, body: opts?.body, bypassCustomProtocolHandlers: true });
+      const res = await net.fetch(url, { method: opts?.method || 'GET', headers: { 'User-Agent': APP_UA, ...(opts?.headers || {}) }, body: opts?.body, bypassCustomProtocolHandlers: true, signal: ctrl.signal });
       const ct = res.headers.get('content-type') || '';
       if (opts?.binary) { const buf = Buffer.from(await res.arrayBuffer()); return { ok: res.ok, status: res.status, contentType: ct, base64: buf.toString('base64') }; }
       return { ok: res.ok, status: res.status, contentType: ct, text: await res.text(), url: res.url };
     } catch (err) { return { ok: false, status: 0, error: err.message }; }
+    finally { clearTimeout(timer); }
   });
 
   // streaming fetch for ndjson APIs (Lichess TV etc.)
-  const streams = new Map();
   ipcMain.handle('app:stream:start', async (e, url, opts) => {
     if (!isWebUrl(url)) throw new Error('Nur http(s)-Adressen sind erlaubt');
     const id = 's' + Date.now() + Math.random().toString(36).slice(2, 7);
@@ -498,7 +530,8 @@ function registerIpc() {
     streams.set(id, ctrl);
     (async () => {
       try {
-        const res = await net.fetch(url, { headers: { 'User-Agent': 'CozyShelves/0.1 (personal library app)', Accept: 'application/x-ndjson', ...(opts?.headers || {}) }, signal: ctrl.signal });
+        const res = await net.fetch(url, { headers: { 'User-Agent': APP_UA, Accept: 'application/x-ndjson', ...(opts?.headers || {}) }, bypassCustomProtocolHandlers: true, signal: ctrl.signal });
+        if (!res.ok || !res.body) throw new Error('HTTP ' + res.status);
         const reader = res.body.getReader();
         const dec = new TextDecoder();
         for (;;) {
@@ -506,6 +539,8 @@ function registerIpc() {
           if (done) break;
           broadcast('app:stream', { id, type: 'data', chunk: dec.decode(value, { stream: true }) });
         }
+        const tail = dec.decode();
+        if (tail) broadcast('app:stream', { id, type: 'data', chunk: tail });
         broadcast('app:stream', { id, type: 'end' });
       } catch (err) { if (!ctrl.signal.aborted) broadcast('app:stream', { id, type: 'error', error: err.message }); }
       streams.delete(id);
@@ -516,7 +551,7 @@ function registerIpc() {
 
   // feature modules
   for (const mod of ['./feeds/index', './tts/index', './catalog/index', './mediathek/index', './browser/index', './library/web-covers', './audiobooks/index', './search/fulltext']) {
-    try { require(mod).register({ ipcMain, app, settings, library, broadcast, getMainWindow: () => mainWin, lfileUrl, dialog, protocol, allowedRoots, isInside, serveFile, BROWSER_PARTITION }); }
+    try { require(mod).register({ ipcMain, app, settings, library, broadcast, getMainWindow: () => mainWin, lfileUrl, dialog, protocol, allowedRoots, isInside, serveFile, BROWSER_PARTITION, onShutdown: shutdown.register }); }
     catch (e) { console.error('[main] module failed', mod, e); }
   }
   // the gamepad's pointer: real mouse input in the app's own window (electron/pad-input.js)
@@ -625,12 +660,17 @@ app.whenReady().then(() => {
 let indexerReady = false;
 
 app.on('window-all-closed', () => { app.quit(); });
+// What has to stop or be saved on the way out is registered as steps (electron/shutdown.js; the feature modules add theirs
+// through ctx.onShutdown) and runs in a fixed order: network first, then timers and indexers, then data, then databases.
+shutdown.register('main:streams', abortAllStreams, { order: shutdown.ORDER.NETWORK });
+shutdown.register('tts', () => { require('./tts/index').shutdown?.(); }, { order: shutdown.ORDER.NETWORK });
+shutdown.register('main:library', () => library?.flush(), { order: shutdown.ORDER.FLUSH });
+shutdown.register('main:settings', () => settings?.flush(), { order: shutdown.ORDER.FLUSH });
 app.on('before-quit', () => {
   app.isQuitting = true;
-  try { library?.flush(); settings?.flush(); } catch {}
-  try { require('./tts/index').shutdown?.(); } catch {}
   // a safety net: whatever might still hold the process (a hidden window made on the way out, a worker), it ends after a
   // few seconds. A process left running invisibly holds the single-instance lock, and every later start does nothing.
   setTimeout(() => { try { app.exit(0); } catch {} }, 6000).unref?.();
+  shutdown.run();
 });
 process.on('uncaughtException', (e) => console.error('[main] uncaught', e));

@@ -4,7 +4,8 @@
 //
 // Public record (state().books): { id, kind, title, author, narrator, series, seriesIndex, year, genre, description,
 //   duration, trackCount, chapterCount, formats, size, mtime, added, path, folder, cover: { thumb, large, color } | null,
-//   progress: { track, offset, position, duration, finished, lastPlayed, rate } | null }
+//   progress: { track, offset, position, duration, finished, lastPlayed, rate } | null, bookmarks: [{ id, track, offset,
+//   position, note, created }] }
 // Full record (book(id)): the public one with tracks [{ url, name, title, duration, exact, start }] and
 //   chapters [{ track, offset, title }].
 const fs = require('fs');
@@ -68,11 +69,11 @@ class AudiobookLibrary {
     // books of folders that could not be read (an unplugged drive) stay as they were
     const kept = this.books.filter((b) => res.unavailable.some((r) => b.root === r) && folders.some((f) => f.path === b.root));
     const next = [...res.books, ...kept.filter((k) => !res.books.some((b) => b.id === k.id))];
-    this.#carryOver(next);
+    this.#carryOver(next, res.unavailable);
     this.books = next;
     this.byId = new Map(next.map((b) => [b.id, b]));
     const now = Date.now();
-    for (const b of next) { const s = this.#progress(b.id, true); if (!s.added) s.added = now; }
+    for (const b of next) { const s = this.#progress(b.id, true); if (!s.added) s.added = now; this.#stamp(b); }
     this.store.save();
     this.scanState = { active: false, phase: 'idle', done: res.files, total: res.files, unavailable: res.unavailable, files: res.files, at: now };
     this.emit('audiobooks:scan', this.scanState);
@@ -80,17 +81,38 @@ class AudiobookLibrary {
     this.#queueCovers();
     this.watch();
   }
-  /** An audiobook that moved (new place, same title, author and length) keeps where the listener was. */
-  #carryOver(next) {
+  /** A light fingerprint of an audiobook, stored with its state so that a moved or renamed folder is recognised. */
+  static fingerprint(b) {
+    return { title: b.title || '', author: b.author || '', duration: Math.round((b.duration || 0) * 10) / 10, size: b.size || 0, tracks: b.tracks.length, root: b.root || '' };
+  }
+  static sameBook(f, g) {
+    // the length may differ by the estimate of an MP3 without a frame count; the size and the track count may not
+    return f && g && f.title === g.title && f.author === g.author && f.tracks === g.tracks && f.size === g.size
+      && Math.abs(f.duration - g.duration) <= Math.max(2, g.duration * 0.002);
+  }
+  /**
+   * An audiobook that moved or was renamed (new id, same fingerprint) keeps everything stored for it: position,
+   * bookmarks, finished flag, speed. The old record is dropped. Records of folders that could not be read (an unplugged
+   * drive) are not touched, a record is handed over at most once, and the closest length wins.
+   */
+  #carryOver(next, unavailable = []) {
     const known = this.store.data.books;
     const ids = new Set(next.map((b) => b.id));
-    const gone = this.books.filter((b) => !ids.has(b.id) && known[b.id]?.position > 0);
+    const orphans = Object.keys(known).filter((id) => !ids.has(id) && known[id]?.fp && !unavailable.includes(known[id].fp.root));
+    const used = new Set();
     for (const b of next) {
       if (known[b.id]) continue;
-      const twin = gone.find((g) => g.title === b.title && g.author === b.author && Math.abs(g.duration - b.duration) < 2);
-      if (twin) { known[b.id] = { ...known[twin.id] }; delete known[twin.id]; }
+      const fp = AudiobookLibrary.fingerprint(b);
+      let best = null;
+      for (const id of orphans) {
+        if (used.has(id) || !AudiobookLibrary.sameBook(known[id].fp, fp)) continue;
+        if (!best || Math.abs(known[id].fp.duration - fp.duration) < Math.abs(known[best].fp.duration - fp.duration)) best = id;
+      }
+      if (best) { used.add(best); known[b.id] = known[best]; delete known[best]; }
     }
   }
+  /** Remember the fingerprint of a book next to its state (after every scan and when a track's real length is known). */
+  #stamp(b) { const s = this.#progress(b.id, true); s.fp = AudiobookLibrary.fingerprint(b); }
   #progress(id, create = false) {
     const all = this.store.data.books;
     if (!all[id] && create) all[id] = {};
@@ -146,7 +168,7 @@ class AudiobookLibrary {
       id: b.id, kind: b.kind, title: b.title, author: b.author || null, narrator: b.narrator || null, series: b.series || null, seriesIndex: b.seriesIndex ?? null,
       year: b.year || null, genre: b.genre || null, description: b.description ? b.description.slice(0, DESC_MAX) : null,
       duration: b.duration, trackCount: b.tracks.length, chapterCount: b.chapters.length, formats: b.formats, size: b.size, mtime: b.mtime,
-      added: p.added || null, path: b.path, folder: b.root, cover,
+      added: p.added || null, bookmarks: (p.bookmarks || []).map((m) => ({ ...m })), path: b.path, folder: b.root, cover,
       progress: p.lastPlayed || p.finished ? { track: p.track ?? 0, offset: p.offset ?? 0, position: p.position ?? 0, duration: p.duration ?? b.duration, finished: !!p.finished, lastPlayed: p.lastPlayed || null, rate: p.rate || null } : null,
     };
   }
@@ -176,6 +198,35 @@ class AudiobookLibrary {
     this.emit('audiobooks:progress', { id, progress: pub });
     return pub;
   }
+  /** Bookmarks of one audiobook: [{ id, track, offset, position, note, created }], in the order of the book. */
+  addBookmark(id, { track = 0, offset = 0, position = 0, note = '' } = {}) {
+    const b = this.byId.get(id); if (!b) return null;
+    const p = this.#progress(id, true);
+    const list = p.bookmarks || (p.bookmarks = []);
+    if (list.length >= 500) return null;
+    const mark = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), track: Math.max(0, track | 0), offset: Math.max(0, Number(offset) || 0), position: Math.max(0, Number(position) || 0), note: String(note || '').slice(0, 80), created: Date.now() };
+    list.push(mark);
+    list.sort((x, y) => x.position - y.position);
+    return this.#bookmarksChanged(b, p, mark);
+  }
+  removeBookmark(id, markId) {
+    const b = this.byId.get(id), p = b && this.#progress(id); if (!p?.bookmarks) return null;
+    const n = p.bookmarks.length;
+    p.bookmarks = p.bookmarks.filter((m) => m.id !== markId);
+    if (!p.bookmarks.length) delete p.bookmarks;
+    return p.bookmarks?.length === n ? null : this.#bookmarksChanged(b, p);
+  }
+  setBookmarkNote(id, markId, note) {
+    const b = this.byId.get(id), m = b && this.#progress(id)?.bookmarks?.find((x) => x.id === markId); if (!m) return null;
+    m.note = String(note || '').slice(0, 80);
+    return this.#bookmarksChanged(b, this.#progress(id));
+  }
+  #bookmarksChanged(b, p, added = null) {
+    this.store.save();
+    const list = (p.bookmarks || []).map((m) => ({ ...m }));
+    this.emit('audiobooks:bookmarks', { id: b.id, bookmarks: list });
+    return added ? { bookmarks: list, added: { ...added } } : { bookmarks: list };
+  }
   /** The player measured a track's real length (an MP3 without a frame count is only estimated while scanning). */
   setTrackDuration(id, index, seconds) {
     const b = this.byId.get(id), t = b?.tracks[index];
@@ -184,6 +235,7 @@ class AudiobookLibrary {
     let start = 0;
     for (const x of b.tracks) { x.start = start; start += x.duration; }
     b.duration = start;
+    if (this.#progress(b.id)) { this.#stamp(b); this.store.save(); }
     this.cache.patch(t.path, { duration: seconds, durationExact: true });
     clearTimeout(this.durTimer);
     this.durTimer = setTimeout(() => { this.cache.flush(); this.notify(); }, 1500);

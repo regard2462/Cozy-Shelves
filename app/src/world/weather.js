@@ -113,7 +113,9 @@ void main() {
     p = c + vec3(position.x * r, 0.0, position.y * r);
   } else {
     // a crown of droplets standing up, facing the eye
-    vec3 toCam = normalize(cameraPosition - c); vec3 right = normalize(vec3(toCam.z, 0.0, -toCam.x));
+    vec3 toCam = normalize(cameraPosition - c);
+    vec2 rXZ = vec2(toCam.z, -toCam.x); float rL = length(rXZ);
+    vec3 right = rL > 1e-4 ? vec3(rXZ.x, 0.0, rXZ.y) / rL : vec3(1.0, 0.0, 0.0);
     float sz = 0.035 + 0.045 * aRand.x;
     p = c + right * position.x * sz + vec3(0.0, (position.y * 0.5 + 0.5) * sz * 1.2, 0.0);
   }
@@ -231,10 +233,10 @@ export function makeWeather(heightField) {
   const splashU = { ...shared, uBox: rainU.uBox, uFall: rainU.uFall, uOpacity: { value: 0.5 } };
   const mk = (geo, vert, frag, uniforms, order) => {
     // (both sides: which way round a ribbon faces depends on the drop)
-    // (as its back faces and a child with its front faces, two-sided.js)
-    const m = twoSided(new THREE.Mesh(geo, new THREE.ShaderMaterial({ vertexShader: vert, fragmentShader: frag, uniforms, transparent: true, depthWrite: false, fog: false, side: THREE.DoubleSide })));
+    // (as its back faces and a child with its front faces, two-sided.js; flags before twoSided so its twin copies them)
+    const m = new THREE.Mesh(geo, new THREE.ShaderMaterial({ vertexShader: vert, fragmentShader: frag, uniforms, transparent: true, depthWrite: false, fog: false, side: THREE.DoubleSide }));
     m.frustumCulled = false; m.visible = false; m.renderOrder = order;
-    return m;
+    return twoSided(m);
   };
   // snow: its own flakes in a 44 × 24 × 44 m box
   const SN = 9000, sSeeds = new Float32Array(SN * 3), sRands = new Float32Array(SN * 2);

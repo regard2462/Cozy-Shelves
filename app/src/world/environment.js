@@ -227,6 +227,7 @@ export class Environment {
     const nightAmb = T[10].copy(NIGHT.light).lerp(NIGHT.lightMoon, moonBrightness(phase) * moonUp * (1 - fogSky)).lerp(NIGHT.overcast, overcast).multiplyScalar((1 - fogSky * 0.25) * night);
     skyAmb.add(nightAmb).add(T[11].copy(P.snowNight).multiplyScalar(snow * night));
     NATURE.uSkyLight.value.copy(skyAmb).multiplyScalar(brightness);
+    if (this._gardenFlash) this._gardenFlash.on = false;   // the copies below start from the plain light again
     NATURE.uGroundLight.value.copy(P.ground).lerp(P.groundSnow, snow).multiplyScalar((0.04 + 0.96 * day + 0.6 * night * (0.5 + moonLight)) * brightness);
     NATURE.uSunDirW.value.copy(this.sunDir);
     NATURE.uSunLight.value.copy(this.sun.color).multiplyScalar(this.sun.intensity);
@@ -345,6 +346,7 @@ export class Environment {
     if (this.lightning > 0) this.lightning = Math.max(0, this.lightning - dt * 3);
     const flash = this.lightning * this.lightning;
     SKY.uFlash.value = flash * 0.8;
+    this.#gardenFlash(flash);
     this.hemi.intensity = this.baseHemi + flash * 0.6;
     this.ambient.intensity = this.baseAmbient + flash * 0.25;
 
@@ -353,6 +355,26 @@ export class Environment {
     { const s = sidesOf(this.shaftMat); s.back.opacity = s.front.opacity = this.shaftMat.opacity; }
     this.garden.update(dt, this.time, camera);
     for (const f of this.fires) f.update(dt);
+  }
+
+  /**
+   * The same flash lights the garden for a moment: a cold blue-white impulse on the sky and ground light the garden's
+   * shaders read (trees, lawn, jetty, lake, koi). The uniforms are only rewritten by apply(), so the impulse of the last
+   * frame is taken off again here before the new one goes on; apply() starts from zero (it overwrites the colours).
+   */
+  #gardenFlash(flash) {
+    const a = (this._gardenFlash ||= { sky: new THREE.Color(), ground: new THREE.Color(), on: false });
+    const sky = NATURE.uSkyLight.value, ground = NATURE.uGroundLight.value;
+    if (a.on) {
+      sky.r = Math.max(0, sky.r - a.sky.r); sky.g = Math.max(0, sky.g - a.sky.g); sky.b = Math.max(0, sky.b - a.sky.b);
+      ground.r = Math.max(0, ground.r - a.ground.r); ground.g = Math.max(0, ground.g - a.ground.g); ground.b = Math.max(0, ground.b - a.ground.b);
+      a.on = false;
+    }
+    if (flash <= 0.002) return;
+    a.sky.setRGB(0.50, 0.58, 0.80).multiplyScalar(flash);
+    a.ground.setRGB(0.12, 0.14, 0.2).multiplyScalar(flash);
+    sky.add(a.sky); ground.add(a.ground);
+    a.on = true;
   }
 
   /**

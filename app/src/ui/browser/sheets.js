@@ -68,6 +68,22 @@ function menuSheet(B) {
   return { el, kind: 'menu' };
 }
 
+// ---- table of contents (reader mode) -----------------------------------------------------------------------------
+function tocSheet(B) {
+  const T = B.T;
+  const items = B.reader?.toc() || [];
+  if (!items.length) return null;
+  const btns = items.map((it) => h('button.br-toc-item.l' + it.level, { type: 'button', onclick: () => { B.closeSheet(); B.reader.gotoHeading(it.i); } }, it.text));
+  const mark = () => {
+    const cur = B.reader.currentHeading();
+    btns.forEach((b, i) => { b.classList.toggle('on', i === cur); if (i === cur) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current'); });
+    return cur;
+  };
+  const cur = mark();
+  setTimeout(() => btns[cur]?.scrollIntoView({ block: 'center' }), 30);
+  return { el: h('div.br-toc', h('h3', T('Inhalt', 'Contents')), h('div.br-toc-list', btns)), kind: 'pop', update: mark, focus: btns[Math.max(0, cur)] };
+}
+
 // ---- switches -----------------------------------------------------------------------------------------------------
 function togglesSheet(B) {
   const T = B.T, P = B.prefs;
@@ -222,6 +238,17 @@ function librarySheet(B, opts = {}) {
           ib('check', x.read ? T('Als ungelesen markieren', 'Mark as unread') : T('Als gelesen markieren', 'Mark as read'), () => { B.store.setRead(x.url, !x.read); render(); }, { class: x.read ? 'on' : '' }),
           ib('trash', T('Entfernen', 'Remove'), () => { B.store.removeLater(x.url); render(); B.refresh(); }),
         ], { mode: x.mode, progress: x.progress });
+        const copy = B.offlineOf?.(x.url);
+        if (copy) r.querySelector('.br-lrow-meta').prepend(h('span.br-off-mark', { title: T('Offline-Kopie vom {d}', 'Offline copy from {d}', { d: new Date(copy.at).toLocaleDateString(B.lang === 'en' ? 'en-GB' : 'de-DE') }), html: icon('offline') }));
+        if (B.offlineAvailable) {
+          const acts = r.querySelector('.br-lrow-acts');
+          const ob = ib('offline', copy ? T('Offline-Kopie löschen', 'Delete the offline copy') : T('Offline speichern', 'Save offline'), async (ev) => {
+            ev.currentTarget.disabled = true;
+            if (copy) await B.removeOffline(x.url); else await B.saveOffline(x.url);
+            render();
+          }, { class: copy ? 'on' : '' });
+          acts.insertBefore(ob, acts.firstChild);
+        }
         r.appendChild(h('span.br-bar-track.inrow', h('i', { style: { width: Math.round((x.progress || 0) * 100) + '%' } })));
         if (x.read) r.classList.add('read');
         list.appendChild(r);
@@ -373,6 +400,7 @@ export function buildSheet(B, name, opts) {
     case 'library': return librarySheet(B, opts);
     case 'save': return saveSheet(B, opts);
     case 'download': return downloadSheet(B, opts);
+    case 'toc': return tocSheet(B);
     default: return null;
   }
 }

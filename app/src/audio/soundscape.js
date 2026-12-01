@@ -18,6 +18,7 @@ import { Acoustics, airLp } from './acoustics.js';
 import { RainSound, WindSound, FireSound, ClockSound, CricketSound, thunder } from './ambient.js';
 import { birdPhrase, owlCall, frogBout, treeFrog, duckCall, moorhenCall, waterLap } from './voices.js';
 import { warmSteps } from './steps.js';
+import { SFX } from './sfx.js';
 import { prepareTextures } from './textures.js';
 import { offthreadStats } from './offthread.js';
 import { TREES, LAKE, WATER_Y, lakeDist, shorePoint, lakeAngle, terrainHeight, onJetty } from '../world/outdoor.js';
@@ -501,6 +502,49 @@ export class Soundscape {
     ind.busyUntil = at + (PHRASE[species] || 2.5) * (0.8 + this.rnd() * 0.4) + 0.6;
     return ind;
   }
+  /**
+   * A frog that really sits at the lake now (fauna: on a pad, the shore or looking out of the water), chosen like the
+   * fixed places: the nearer to you, the likelier. False when none sits there (the fixed places call then), null
+   * when they all croak just now (this call stays silent). The croak keeps that frog busy for the length of a bout, so
+   * one frog never overlaps itself.
+   */
+  #realFrog(L, at) {
+    const list = this.world?.fauna?.enabled ? this.world.fauna.frogs?.frogs : null;
+    if (!list?.length) return false;
+    const busy = (this.voiceBusy ||= new WeakMap()), seeds = (this.voiceSeed ||= new WeakMap());
+    let sum = 0, any = false; const w = [];
+    for (const f of list) {
+      const here = !f.leaving && (f.state === 'sit' || f.state === 'surface'); any ||= here;
+      const v = here && !(busy.get(f) > at) ? 1 / (1 + Math.hypot(f.pos.x - L.x, f.pos.z - L.z) / 15) : 0; w.push(v); sum += v;
+    }
+    if (!any) return false;
+    if (!(sum > 0)) return null;
+    let x = this.rnd() * sum;
+    for (let i = 0; i < list.length; i++) {
+      x -= w[i];
+      if (x > 0) continue;
+      const f = list[i];
+      if (!seeds.has(f)) seeds.set(f, 3 + Math.floor(this.rnd() * 1000));
+      busy.set(f, at + 3.2);
+      return { x: f.pos.x, y: f.pos.y, z: f.pos.z, seed: seeds.get(f) };
+    }
+    return null;
+  }
+  /** A bird of `species` (the soundscape's names; the world's kinds begin with them: blackbirdM, greattit, crow …) that
+   *  sits in a tree or on the ground within `far` m of the reference point: { x, y, z }; false when none sits there
+   *  (the singer keeps its own perch), null when they all sing just now (the phrase stays silent). */
+  #realBird(species, ref, near, far, at) {
+    const list = this.world?.fauna?.enabled ? this.world.fauna.birds?.list : null;
+    if (!list?.length) return false;
+    const busy = (this.voiceBusy ||= new WeakMap());
+    const all = list.filter((b) => b.kind.startsWith(species) && (b.state === 'perch' || b.state === 'ground') && Math.hypot(b.pos.x - ref[0], b.pos.z - ref[1]) <= far);
+    if (!all.length) return false;
+    const c = all.filter((b) => !(busy.get(b) > at));
+    if (!c.length) return null;
+    const b = c[Math.floor(this.rnd() * c.length)];
+    busy.set(b, at + (PHRASE[species] || 2.5) + 0.6);
+    return { x: b.pos.x, y: b.pos.y, z: b.pos.z };
+  }
   /** The frogs of the lake: a dozen of them at their places along the shore, each with its own voice. One near you
    *  calls more often than one across the water; a frog does not start a bout during its last one. */
   #frog(L, at, tree = false) {
@@ -526,15 +570,21 @@ export class Soundscape {
       species = this.#pickSpecies();
       const ind = this.#individual(species, ref, at);
       if (!ind) return;
-      pos = ind.pos; ref0 = (REACH[species] || [])[2] || 4;
+      // a bird of that kind that really sits near enough sings from where it sits
+      const [near, far] = REACH[species] || [8, 45];
+      const real = this.#realBird(species, ref, near, far * (this.rates?.chorus > 0.3 ? 1.5 : 1), at);
+      if (real === null) return;
+      pos = real || ind.pos; ref0 = (REACH[species] || [])[2] || 4;
       play = (dest) => birdPhrase(ctx, dest, at, { species, seed: ind.seed, rnd: this.rnd });
     } else if (kind === 'owl') {
       pos = this.#perch(ref[0], ref[1], 25, 80); ref0 = 8; garden = 0.4;
       play = (dest) => owlCall(ctx, dest, at, { rnd: this.rnd, female: this.rnd() < 0.25, seed: 7 });
     } else if (kind === 'frog' || kind === 'treefrog') {
-      const frog = this.#frog(L, at, kind === 'treefrog');
+      const real = kind === 'frog' ? this.#realFrog(L, at) : false;
+      if (real === null) return;
+      const frog = real || this.#frog(L, at, kind === 'treefrog');
       if (!frog) return;
-      pos = { x: frog.x, y: WATER_Y + 0.05, z: frog.z }; ref0 = kind === 'frog' ? 3 : 2.5; garden = 0.3;
+      pos = { x: frog.x, y: frog.y ?? WATER_Y + 0.05, z: frog.z }; ref0 = kind === 'frog' ? 3 : 2.5; garden = 0.3;
       play = (dest) => (kind === 'frog' ? frogBout : treeFrog)(ctx, dest, at, { rnd: this.rnd, seed: frog.seed });
     } else if (kind === 'duck' || kind === 'moorhen') {
       pos = this.#onWater(false); ref0 = kind === 'duck' ? 4 : 5; garden = 0.35;
@@ -557,6 +607,26 @@ export class Soundscape {
     const dur = play(v.in);
     v.release((at - ctx.currentTime + dur + 3) * 1000);
     this.playing.add({ kind: SWITCH_OF[kind], v, until: at + dur });
+  }
+  /**
+   * A frog drops into the lake at (x, z) (the world's splash, via the engine): the plop of sfx.js heard from there, placed
+   * like the garden's voices (pan, air, glass or the open door). Quiet, and gone with the frogs' switch.
+   */
+  splash(x, z, size = 1) {
+    const ctx = this.ctx, L = this.#listenerPos();
+    if (!ctx || !this.world || !L || !this.on('frogs')) return null;
+    const pos = { x, y: WATER_Y + 0.05, z }, inside = !!this.listener?.inside;
+    const h = this.#acOutside(pos, L, this.world.door, 2.5);
+    const t = ctx.currentTime + 0.01;
+    const entry = { type: 'splash', at: +t.toFixed(2), x: +x.toFixed(1), z: +z.toFixed(1), d: +h.d.toFixed(1), gain: +h.gain.toFixed(4), lp: Math.round(h.lp), muted: h.gain < 0.003 };
+    this.#note(entry);
+    if (entry.muted || this.dry) return entry;
+    const send = clamp(0.06 + h.d / 70, 0.06, 0.55) * 1.2;
+    const v = new Voice(ctx, this.out, this.verbs, { gain: h.gain, lp: h.lp, pan: h.pan, garden: inside ? 0 : send, room: inside ? 0.2 : 0 });
+    const res = SFX.splash(ctx, v.in, t, { size });
+    v.release((res.end - ctx.currentTime + 3) * 1000);
+    this.playing.add({ kind: 'frogs', v, until: res.end });
+    return entry;
   }
   #note(e) { this.log.push(e); if (this.log.length > 300) this.log.shift(); }
 
@@ -589,13 +659,14 @@ export class Soundscape {
   }
   /** Count the garden's events over `seconds` of simulated time at the current listener and conditions, without
    *  sound: { song, owl, frog, … , species: { blackbird: n, … }, gain: { song: mean gain heard, … } }. */
-  simulate(seconds = 600, step = 0.25) {
+  simulate(seconds = 600, step = 0.25, { events = false } = {}) {
     if (!this.ctx || !this.world) return null;
     const keepLog = this.log, keepNext = this.next, keepDry = this.dry;
     // the singers keep their places, but what they sang in the simulated minutes must not keep them busy now
     const keepVoices = JSON.stringify({ i: this.individuals, f: this.frogs || null, t: this.treefrogs || null });
+    const keepBusy = this.voiceBusy; this.voiceBusy = new WeakMap();   // (the real frogs and birds too)
     this.log = []; this.next = {}; this.dry = true;
-    const counts = {}, species = {}, gains = {};
+    const counts = {}, species = {}, gains = {}, seen = [];
     try {
       const L = this.#listenerPos(), door = this.world.door, listen = this.listener || this.#ac().listen(L, door, L.yaw);
       const t0 = this.ctx.currentTime;
@@ -608,15 +679,16 @@ export class Soundscape {
           if (this.next[kind] == null) this.next[kind] = t0 + s + this.#wait(rate) * 0.5;
           while (this.next[kind] < until) { const at = this.next[kind]; this.#event(kind, at, L, listen, door); this.next[kind] += this.#wait(rate); if (kind === 'owl') this.next[kind] = Math.max(this.next[kind], at + 25); }
         }
+        if (events) seen.push(...this.log.slice(before));
         for (const e of this.log.slice(before)) { counts[e.type] = (counts[e.type] || 0) + 1; gains[e.type] = (gains[e.type] || 0) + e.gain; if (e.species) species[e.species] = (species[e.species] || 0) + 1; }
         if (this.log.length > 1000) this.log = [];
       }
     } finally {
-      this.log = keepLog; this.next = keepNext; this.dry = keepDry;
+      this.log = keepLog; this.next = keepNext; this.dry = keepDry; this.voiceBusy = keepBusy;
       const v = JSON.parse(keepVoices); this.individuals = v.i; this.frogs = v.f; this.treefrogs = v.t;
     }
     for (const k of Object.keys(gains)) gains[k] = +(gains[k] / counts[k]).toFixed(4);
-    return { ...counts, species, gain: gains };
+    return events ? { ...counts, species, gain: gains, events: seen.slice(-400) } : { ...counts, species, gain: gains };
   }
   /** A seeded random source for reproducible checks (null: Math.random again). */
   seed(n) { this.rnd = n == null ? Math.random : rng(n); }

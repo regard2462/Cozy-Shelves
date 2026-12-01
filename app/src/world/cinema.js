@@ -229,7 +229,8 @@ export class Cinema {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     geo.setAttribute('aK', new THREE.Float32BufferAttribute(k, 1));
-    this.beam = twoSided(new THREE.Mesh(geo, this.beamMat)); this.beam.frustumCulled = false; this.beam.renderOrder = 3; this.beam.visible = false;
+    const bm = new THREE.Mesh(geo, this.beamMat); bm.frustumCulled = false; bm.renderOrder = 3; bm.visible = false;
+    this.beam = twoSided(bm);
     this.world.scene.add(this.beam);
     const centre = V(0, PIC_BOTTOM + PIC_H / 2, 0.3).applyMatrix4(this.screen.matrixWorld);
     const into = V(0, PIC_BOTTOM + PIC_H / 2 - 1.6, 6).applyMatrix4(this.screen.matrixWorld);

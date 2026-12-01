@@ -12,6 +12,7 @@ const BLOCKS = 'p, li, h1, h2, h3, h4, h5, h6, blockquote, figcaption, dt, dd, t
 const ABBR_END = /(?:\b\p{L}|\b(?:z\.\s?B|bzw|usw|etc|ca|vgl|Dr|Prof|Nr|Hr|Fr|Mr|Mrs|Ms|St|vs|Jr|Sr|Abs|Art|Bd|Jh|Mio|Mrd|u\.\s?a|d\.\s?h|o\.\s?ä|z\.\s?T|u\.\s?U|v\.\s?a|Chr)|\b\d{1,3})\.\s*$/u;
 const hasHighlights = () => typeof CSS !== 'undefined' && CSS.highlights && typeof Highlight === 'function';
 const SHY = '­';
+const TOC_MIN = 4;     // fewer headings: the article is short enough to go without a table of contents
 
 // CSS "hyphens: auto" has no dictionaries in Electron on Windows, so the reader inserts soft hyphens itself
 // (Liang's algorithm with the TeX patterns of the "hyphen" package, loaded on first use).
@@ -57,6 +58,7 @@ export function createReader(B) {
   let page = 0, pages = 1, geo = null, paged = true;
   let layoutTimer = null, wheelAcc = 0, wheelAt = 0, wheelLast = 0;
   let findRanges = [], findIdx = 0;
+  let heads = [], jumped = null;
   const offs = [];
   const on = (target, ev, fn, opts) => { target.addEventListener(ev, fn, opts); offs.push(() => target.removeEventListener(ev, fn, opts)); };
 
@@ -92,6 +94,7 @@ export function createReader(B) {
         kicker ? h('p.br-rd-kicker', kicker) : null,
         h('h1.br-rd-title', article.title),
         article.byline ? h('p.br-rd-byline', article.byline) : null,
+        article.offlineAt ? h('p.br-rd-offline', T('Offline-Kopie vom {d}', 'Offline copy from {d}', { d: formatDate(article.offlineAt, B.lang) })) : null,
         h('p.br-rd-meta', T('{n} Min. Lesezeit', '{n} min read', { n: article.minutes }))),
       body,
       h('footer.br-rd-end',
@@ -103,6 +106,10 @@ export function createReader(B) {
       img.addEventListener('load', scheduleLayout, { once: true });
       img.addEventListener('error', () => { img.closest('figure')?.classList.add('br-rd-broken'); img.remove(); scheduleLayout(); }, { once: true });
     }
+    // the table of contents: h2/h3 of the cleaned article (extract.js keeps them), only for long texts
+    heads = [...body.querySelectorAll('h2, h3')].map((el) => ({ el, text: el.textContent.replace(/\s+/g, ' ').trim(), level: el.localName === 'h3' ? 3 : 2 })).filter((x) => x.text);
+    if (heads.length < TOC_MIN) heads = [];
+    jumped = null;
     applyPrefs(false);
     layout({ progress: progress ?? 0 });
     if (document.fonts?.status !== 'loaded') document.fonts?.ready.then(() => { if (art === article) layout(); });
@@ -120,7 +127,7 @@ export function createReader(B) {
       layout();
     });
   }
-  function hide() { el.hidden = true; clearFind(); clearSpeech(); }
+  function hide() { heads = []; el.hidden = true; clearFind(); clearSpeech(); }
 
   // ---- typography ------------------------------------------------------------------------------------------------
   function applyPrefs(relayout = true) {
@@ -311,6 +318,37 @@ export function createReader(B) {
     }
   }
 
+  // ---- table of contents -------------------------------------------------------------------------------------------
+  const toc = () => heads.map((x, i) => ({ i, text: x.text, level: x.level }));
+  function gotoHeading(i) {
+    const hd = heads[i];
+    if (!hd) return false;
+    if (paged) go(pageOfRange(rangeOf(hd.el)));
+    else {
+      const vr = viewport.getBoundingClientRect();
+      viewport.scrollTop += hd.el.getBoundingClientRect().top - vr.top - 24;
+      report();
+    }
+    jumped = { i, page: paged ? page : -1 };
+    return true;
+  }
+  /** Index of the section the reader is in: the last heading at or above the top of the page (paged: the last
+   *  one that starts on this page or an earlier one; after a jump the chosen entry stays until the page changes). */
+  function currentHeading() {
+    if (!heads.length || !body) return -1;
+    if (paged) {
+      if (jumped && jumped.page === page) return jumped.i;
+      let cur = -1;
+      for (let i = 0; i < heads.length; i++) { if (pageOfRange(rangeOf(heads[i].el)) <= page) cur = i; else break; }
+      return cur;
+    }
+    const vr = viewport.getBoundingClientRect();
+    const limit = vr.top + Math.min(120, vr.height * 0.3);
+    let cur = -1;
+    for (let i = 0; i < heads.length; i++) { if (heads[i].el.getBoundingClientRect().top <= limit) cur = i; else break; }
+    return cur;
+  }
+
   // ---- find ------------------------------------------------------------------------------------------------------
   function clearFind() {
     findRanges = []; findIdx = 0;
@@ -407,7 +445,7 @@ export function createReader(B) {
   return {
     el, show, hide, showLoading, showError, applyPrefs, layout: () => layout(),
     next: () => turn(1), prev: () => turn(-1), first: () => edge(false), last: () => edge(true),
-    pos, find, clearFind, sentences, speak, clearSpeech,
+    pos, find, clearFind, sentences, speak, clearSpeech, toc, gotoHeading, currentHeading,
     get article() { return art; },
     get visible() { return !el.hidden && !!art && !viewport.hidden; },
     destroy() { for (const off of offs.splice(0)) { try { off(); } catch {} } clearTimeout(layoutTimer); clearFind(); clearSpeech(); },

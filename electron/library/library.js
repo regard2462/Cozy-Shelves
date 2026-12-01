@@ -19,6 +19,8 @@ const { weakKind, COVER_CHECK } = require('./cover-match');
 const { normalizeLanguage } = require('./language');
 const { isFinished, noteProgress, setReadMark, migrateFinished, streakOf, booksReadIn, readingGoal } = require('./reading-log');
 const { findDuplicates } = require('./duplicates');
+const Cal = require('./calibre');
+const { Converter } = require('./calibre-tools');
 // the pure part (names, departments and shelves, index results), shared with the browser version (shelving.js)
 const S = require('./shelving');
 const { BOOK_EXT, FORMAT_OF, MAX_DEPTH, IGNORE_DIRS, MIN_FILE_SIZE, TEXT_SAMPLE_MAX, PENDING_SHELF, INHERIT_FIELDS, UPDATE_FIELDS, isNoteOrTemp, skipDir, clean, localDay, looksLikeAuthor, titleFromFilename, authorFromFilename, guessLanguage, colorFromString, isChessBook } = S;
@@ -32,8 +34,9 @@ const SCHEMA = 3;
 class Library {
   /**
    * @param readShortcut (file) → absolute target path of a Windows shortcut or a symbolic link, or null (electron/main.js)
+   * @param calibreSpawn  replaces child_process.spawn for ebook-convert (tests)
    */
-  constructor({ userData, settings, getIndexer, emit, readShortcut = null }) {
+  constructor({ userData, settings, getIndexer, emit, readShortcut = null, calibreSpawn = undefined }) {
     this.userData = userData;
     this.settings = settings;
     this.getIndexer = getIndexer;
@@ -56,6 +59,9 @@ class Library {
     this.watchWaits = new Map();      // file still being copied → timer of its next size check (watchError)
     this.watchErrorCodes = new Set(); // error codes of the watchers already logged
     this.watchPollMs = 2000;
+    this.calibreLibs = [];            // the calibre libraries the last scan found: { folder, root, by, books, source }
+    // formats the app cannot read, opened through an installed calibre (calibre-tools.js)
+    this.converter = new Converter({ userData, getPath: () => this.settings.get?.('calibre')?.path || '', getLang: () => (this.settings.get?.('language') === 'en' ? 'en' : 'de'), emit: (ch, p) => this.emit(ch, p), spawnFn: calibreSpawn });
     this._notifyTimer = null;
     this.idleListeners = [];
     this.migrate();
@@ -189,9 +195,14 @@ class Library {
    * name and gets no label of its own in the room.
    */
   computeDepartments(books) { return S.computeDepartments(books, (id) => this.books[id]?.title || ''); }
+  // 250 ms after the last change, and at least every 2 s while changes keep coming (a fast scan would otherwise
+  // send nothing until it ends)
   notify() {
     clearTimeout(this._notifyTimer);
-    this._notifyTimer = setTimeout(() => this.emit('library:update', this.getState()), 250);
+    const now = Date.now();
+    if (!this._notifyFirst) this._notifyFirst = now;
+    const fire = () => { this._notifyTimer = null; this._notifyFirst = 0; this.emit('library:update', this.getState()); };
+    this._notifyTimer = setTimeout(fire, Math.max(0, Math.min(250, this._notifyFirst + 2000 - now)));
   }
   notifyBook(id) {
     const b = this.books[id];
@@ -206,6 +217,7 @@ class Library {
     const seen = new Set();
     const okFolders = new Set();
     const shortcuts = [];
+    this.calibreLibs = [];
     for (const f of folders) {
       let ok = false;
       try { ok = await this.scanFolder(f, seen, shortcuts); } catch (e) { console.error('[library] scan failed', f.path, e); }
@@ -214,6 +226,7 @@ class Library {
     }
     this.sweepMissing(folders, okFolders, seen);
     this.applyMustRead(shortcuts, okFolders);
+    this.pruneConversions();
     this.db.save();
     this.scanState.phase = 'index';
     this.scanState.total = this.queue.length;
@@ -248,14 +261,20 @@ class Library {
     let st;
     try { st = fs.statSync(root); } catch { return false; }
     if (!st.isDirectory()) return false;
-    const files = [], links = new Set();
-    if (!walk(root, files, 0, links)) return false;  // root unreadable
+    const files = [], links = new Set(), calibres = [];
     let found = 0;
+    // a calibre library is read from its database, not file by file (calibre.js); one inside the folder is found by the walk
+    if (Cal.detectCalibre(root)) { calibres.push(root); }
+    else if (!walk(root, files, 0, links, calibres)) return false;  // root unreadable
+    for (const lib of calibres) found += await this.scanCalibre(folderEntry, lib, seen);
+    // the formats calibre converts (none without calibre); the original files stay as they are
+    const convExt = this.converter.extensions();
     for (const file of files) {
       const ext = path.extname(file).toLowerCase();
       // a symbolic link to a book (Linux, macOS) is what a shortcut is on Windows: a must-read mark, no book of its own
       if (ext === '.lnk' || links.has(file)) { shortcuts?.push(file); continue; }
-      if (!BOOK_EXT.has(ext)) continue;
+      const convertFrom = !BOOK_EXT.has(ext) && convExt.has(ext) ? ext.slice(1) : null;
+      if (!BOOK_EXT.has(ext) && !convertFrom) continue;
       const base = path.basename(file);
       if (isNoteOrTemp(base, ext)) continue;
       let fst;
@@ -271,18 +290,22 @@ class Library {
       const changed = !b || b.size !== fst.size || b.mtime !== fst.mtimeMs;
       if (!b) {
         b = this.books[id] = {
-          id, path: file, relPath: rel, folder: root, folderMode: folderEntry.mode || 'structured', format: FORMAT_OF(ext),
+          id, path: file, relPath: rel, folder: root, folderMode: folderEntry.mode || 'structured', format: convertFrom ? 'epub' : FORMAT_OF(ext),
           size: fst.size, mtime: fst.mtimeMs, addedAt: Date.now(), bookmarks: [], annotations: [], positions: [], readingSeconds: 0, timesOpened: 0,
           progress: 0, lastLocation: null, borrowed: false, indexed: false, hasCover: false, contentHash: contentHash(file, fst.size),
         };
         this.inheritFromMissing(b, seen);
       } else {
         b.missing = false; b.missingSince = null; b.path = file; b.relPath = rel; b.folder = root; b.folderMode = folderEntry.mode || 'structured';
+        b.format = convertFrom ? 'epub' : FORMAT_OF(ext);
         if (changed) { b.size = fst.size; b.mtime = fst.mtimeMs; b.indexed = false; b.indexAttempts = 0; b.contentHash = contentHash(file, fst.size); }
         else if (!b.contentHash) b.contentHash = contentHash(file, fst.size);
       }
       // when the file came into the folder (its creation time): "Zuletzt hinzugefügt" on the shelves (shelf-order.js)
       if (!b.born) b.born = Math.round(Math.min(Date.now(), fst.birthtimeMs > 0 ? fst.birthtimeMs : fst.mtimeMs));
+      // read through calibre: the reader sees an EPUB, the book card still says what the file is
+      if (convertFrom) b.sourceFormat = convertFrom; else delete b.sourceFormat;
+      if (convertFrom) b.convertFrom = convertFrom; else delete b.convertFrom;
       this.assignFromFolder(b, folderEntry);
       if (!b.indexed && !this.queue.includes(id)) this.queue.push(id);
     }
@@ -294,6 +317,34 @@ class Library {
     return true;
   }
 
+  /** The reading state, the metadata, the cover, read or not, the series, when it arrived, the web metadata of record `o` into `b`; `o` goes. */
+  takeOver(b, o) {
+    // the reading state, the metadata, the cover, read or not, the series, when it arrived, the web metadata
+    for (const k of INHERIT_FIELDS) if (o[k] !== undefined) b[k] = o[k];
+    if (o.hasCover) {
+      try { fs.copyFileSync(this.coverPath(o.id), this.coverPath(b.id)); b.hasCover = true; } catch {}
+      try { fs.rmSync(this.coverPath(o.id), { force: true }); } catch {}
+    }
+    // the book's own cover, kept while a cover from the internet is shown
+    try { if (fs.existsSync(this.coverBackupPath(o.id))) fs.renameSync(this.coverBackupPath(o.id), this.coverBackupPath(b.id)); } catch {}
+    try { fs.renameSync(this.textPath(o.id), this.textPath(b.id)); } catch {}
+    delete this.books[o.id];
+  }
+
+  /**
+   * A calibre library that was a plain folder before calibre support: its records are keyed by the path of each file. The
+   * record of the chosen file (else the one of another format that was read most) becomes the record of the calibre book. The
+   * other formats' old records are not seen again and go missing; reading state kept only there is not carried over.
+   */
+  inheritFromPath(b, e) {
+    const reading = (o) => (o.progress || 0) + ((o.readingSeconds || 0) > 0 ? 1 : 0) + ((o.bookmarks || []).length + (o.annotations || []).length ? 1 : 0);
+    const old = (e.files || []).map((f) => this.books[idFor(f)]).filter((o) => o && o.id !== b.id && o.folderMode !== 'calibre');
+    if (!old.length) return false;
+    const pick = old.find((o) => path.normalize(o.path).toLowerCase() === path.normalize(e.file).toLowerCase()) || old.sort((x, y) => reading(y) - reading(x))[0];
+    this.takeOver(b, pick);
+    return true;
+  }
+
   inheritFromMissing(b, seen) {
     // A book that moved: same content (hash of size + first 64 KB) → carry over reading state.
     // The predecessor may not be flagged `missing` yet (the sweep runs after the scan), so a
@@ -302,18 +353,149 @@ class Library {
     for (const o of Object.values(this.books)) {
       if (o.id === b.id || o.size !== b.size || o.contentHash !== b.contentHash) continue;
       if (!o.missing && (seen?.has(o.id) || fs.existsSync(o.path))) continue;
-      // the reading state, the metadata, the cover, read or not, the series, when it arrived, the web metadata
-      for (const k of INHERIT_FIELDS) if (o[k] !== undefined) b[k] = o[k];
-      if (o.hasCover) {
-        try { fs.copyFileSync(this.coverPath(o.id), this.coverPath(b.id)); b.hasCover = true; } catch {}
-        try { fs.rmSync(this.coverPath(o.id), { force: true }); } catch {}
-      }
-      // the book's own cover, kept while a cover from the internet is shown
-      try { if (fs.existsSync(this.coverBackupPath(o.id))) fs.renameSync(this.coverBackupPath(o.id), this.coverBackupPath(b.id)); } catch {}
-      try { fs.renameSync(this.textPath(o.id), this.textPath(b.id)); } catch {}
-      delete this.books[o.id];
+      this.takeOver(b, o);
       break;
     }
+  }
+
+  // ------------------------------------------------------------- calibre --
+  /**
+   * A calibre library (calibre.js): one record per calibre book, the file chosen by format preference, the metadata, the
+   * cover and the department (tags, authors, series, publisher or language: the folder's `calibreBy`) from calibre.
+   * The id comes from calibre's own book number, so a renamed book folder or another format keeps the reading state.
+   * @returns the number of books found
+   */
+  async scanCalibre(folderEntry, root, seen) {
+    const by = Cal.GROUPS.includes(folderEntry.calibreBy) ? folderEntry.calibreBy : Cal.GROUPS[0];
+    const data = await Cal.readCalibreRetry(root, { readable: BOOK_EXT, convertible: this.converter.extensions() });
+    this.calibreLibs.push({ folder: folderEntry.path, root, by, books: data.books.length, source: data.source });
+    // a series is a shelf of its own where at least two of its books stand in the same department
+    const deps = data.books.map((e) => Cal.departmentOf(e, by));
+    const seriesKey = (dep, e) => dep.name.toLowerCase() + '\u0000' + e.series.toLowerCase();
+    const inSeries = new Map();
+    data.books.forEach((e, i) => { if (e.series) { const k = seriesKey(deps[i], e); inSeries.set(k, (inSeries.get(k) || 0) + 1); } });
+    let n = 0;
+    for (let i = 0; i < data.books.length; i++) {
+      const e = data.books[i], dep = deps[i];
+      const id = Cal.stableId(root, e.calibreId);
+      seen.add(id);
+      n++;
+      const convertFrom = e.convert ? e.ext : null;
+      let b = this.books[id];
+      const changed = !b || b.size !== e.size || b.mtime !== e.mtime || b.path !== e.file;
+      if (!b) {
+        b = this.books[id] = {
+          id, path: e.file, relPath: path.relative(folderEntry.path, e.file), folder: folderEntry.path, folderMode: 'calibre', format: convertFrom ? 'epub' : FORMAT_OF('.' + e.ext),
+          size: e.size, mtime: e.mtime, addedAt: Date.now(), bookmarks: [], annotations: [], positions: [], readingSeconds: 0, timesOpened: 0,
+          progress: 0, lastLocation: null, borrowed: false, indexed: false, hasCover: false, contentHash: contentHash(e.file, e.size),
+        };
+        if (!this.inheritFromPath(b, e)) this.inheritFromMissing(b, seen);
+      } else {
+        b.missing = false; b.missingSince = null; b.path = e.file; b.relPath = path.relative(folderEntry.path, e.file); b.folder = folderEntry.path; b.folderMode = 'calibre';
+        b.format = convertFrom ? 'epub' : FORMAT_OF('.' + e.ext);
+        if (changed) { b.size = e.size; b.mtime = e.mtime; b.indexed = false; b.indexAttempts = 0; b.contentHash = contentHash(e.file, e.size); }
+        else if (!b.contentHash) b.contentHash = contentHash(e.file, e.size);
+      }
+      b.born = e.added || b.born || Math.round(Math.min(Date.now(), e.mtime));
+      if (convertFrom) { b.sourceFormat = convertFrom; b.convertFrom = convertFrom; } else { delete b.sourceFormat; delete b.convertFrom; }
+      b.altFormats = e.alternates.slice(0, 12);
+      b.calibreId = e.calibreId;
+      const prevCover = b.calibre?.coverApplied || null;
+      // the description is the expensive one (HTML): read again only when calibre says the book changed (the OPF files say nothing of that)
+      const prevMod = b.calibre?.modified;
+      const sameMod = data.source === 'db' && e.modified && prevMod === e.modified && b.calibre.hasDescription !== undefined;
+      b.calibre = { id: e.calibreId, root, dir: e.dir, uuid: e.uuid, coverKey: e.coverKey, coverApplied: prevCover, modified: data.source === 'db' ? e.modified : null,
+        hasDescription: sameMod ? b.calibre.hasDescription : false, hasSubjects: e.tags.length > 0, meta: {
+          title: e.title, author: Cal.authorOf(e), language: e.languages[0] || null, series: e.series, seriesIndex: e.seriesIndex, publisher: e.publisher, year: e.year, isbn: e.isbn } };
+      if (!sameMod) { const d = Cal.descriptionOf(e.comments).slice(0, 2000); b.calibre.hasDescription = !!d; if (d) b.description = d; }
+      if (e.tags.length) b.subjects = e.tags.slice(0, 30);
+      this.applyCalibreMeta(b);
+      this.syncCalibreCover(b, e);
+      if (b.departmentSource !== 'manual') {
+        const shelf = by === 'series' ? null : (e.series && inSeries.get(seriesKey(dep, e)) >= 2 ? e.series : null);
+        b.departmentId = Cal.departmentId(dep.name, dep.untagged);
+        b.department = dep.name; b.departmentEn = dep.nameEn; b.departmentKey = dep.key;
+        b.shelf = shelf; b.shelfKey = shelf;
+        // inside a series the volumes stand in their order, whatever order the shelves use otherwise (shelf-arrange.js)
+        if (e.series && (shelf || by === 'series')) b.shelfKind = 'series'; else delete b.shelfKind;
+        b.departmentSource = 'calibre';
+      }
+      if (!b.indexed && !this.queue.includes(id)) this.queue.push(id);
+    }
+    return n;
+  }
+  /** calibre's metadata into the record (again after every index run, which reads the file's own metadata first). */
+  applyCalibreMeta(b) {
+    const m = b.calibre?.meta;
+    if (!m) return;
+    const unknown = /^(unknown|unbekannt)$/i;
+    if (clean(m.title)) b.title = clean(m.title);
+    if (clean(m.author) && !unknown.test(clean(m.author))) b.author = clean(m.author);
+    const lang = normalizeLanguage(m.language);
+    if (lang) b.language = lang;
+    if (m.series) { b.series = clean(m.series, 200); b.seriesIndex = m.seriesIndex != null ? m.seriesIndex : null; }
+    if (clean(m.publisher)) b.publisher = clean(m.publisher);
+    if (m.year) b.year = m.year;
+    const isbn = S.normalizeIsbn(m.isbn);
+    if (isbn) b.isbn = isbn;
+  }
+  /**
+   * cover.jpg is the book's own cover: it is copied into the covers folder when it is new or has changed, and the cover
+   * search of the internet leaves the book alone (coverChoice). A cover picked from the internet by hand stays.
+   */
+  syncCalibreCover(b, e) {
+    const cal = b.calibre;
+    if (!e.coverFile) { cal.coverKey = null; cal.coverApplied = null; return; }
+    if (b.coverSource === 'web') return;
+    if (cal.coverApplied === e.coverKey && b.hasCover && fs.existsSync(this.coverPath(b.id))) return;
+    try {
+      fs.copyFileSync(e.coverFile, this.coverPath(b.id));
+      b.hasCover = true; b.coverGenerated = false; b.coverSource = 'book'; b.coverChoice = 'book'; b.coverWeak = null; b.coverCheck = COVER_CHECK;
+      b.coverVersion = (b.coverVersion || 0) + 1;
+      if (!b.coverColor) b.coverColor = colorFromString(b.title);
+      cal.coverApplied = e.coverKey;
+    } catch (err) { console.warn('[library] calibre cover copy failed', err.message); cal.coverKey = null; }
+  }
+  /** What the settings show: the calibre libraries found by the last scan and the program that converts other formats. */
+  calibreInfo() {
+    const exe = this.converter.exe();
+    return { tools: { path: exe || null, override: this.settings.get?.('calibre')?.path || '' }, libraries: this.calibreLibs.map((l) => ({ ...l })), groups: Cal.GROUPS };
+  }
+  /** The folder's department source: one of calibre.js GROUPS; the library is scanned again. */
+  setCalibreGroup(folderPath, by) {
+    const folders = (this.settings.get('folders') || []).map((f) => ({ ...f }));
+    const f = folders.find((x) => x.path === folderPath);
+    if (!f || !Cal.GROUPS.includes(by)) return false;
+    f.calibreBy = by;
+    this.settings.set('folders', folders);
+    this.scanAll();
+    return true;
+  }
+
+  // ------------------------------------------------------- other formats (calibre) --
+  /** The file the reader gets: the converted EPUB of a .lit, .pdb … (null while there is none), else the book's own file. */
+  getBookPath(id) {
+    const b = this.books[id];
+    if (!b) return null;
+    return b.convertFrom ? this.converter.cached(b) : b.path || null;
+  }
+  /** The book's own file (the original of a converted one): "In Ordner zeigen". */
+  getSourcePath(id) { return this.books[id]?.path || null; }
+  /** Converts a book of a format the app cannot read, when that is not done yet. Resolves when the reader can open it. */
+  async ensureReadable(id) {
+    const b = this.books[id];
+    if (!b || !b.convertFrom) return true;
+    const file = await this.converter.ensure(b);
+    const key = path.basename(file);
+    // the first time: the converted book is read by the indexer as well (cover, pages, full text)
+    if (b.convIndexKey !== key) { b.convIndexKey = key; this.db.save(); this.reindex(id); }
+    return true;
+  }
+  /** Drops the converted files of books that are gone or have changed. */
+  pruneConversions() {
+    const keep = new Set();
+    for (const b of Object.values(this.books)) if (b.convertFrom && !b.missing) keep.add(this.converter.keyOf(b.path, b.size, b.mtime));
+    try { this.converter.prune(keep); } catch { /* the cache is only a cache */ }
   }
 
   /**
@@ -419,6 +601,7 @@ class Library {
     const okFolders = new Set();
     const unavailable = [];
     const shortcuts = [];
+    this.calibreLibs = [];
     for (const f of folders) {
       let ok = false;
       try { ok = await this.scanFolder(f, seen, shortcuts); } catch {}
@@ -426,6 +609,7 @@ class Library {
     }
     this.sweepMissing(folders, okFolders, seen);
     this.applyMustRead(shortcuts, okFolders);
+    this.pruneConversions();
     this.db.save();
     this.scanState.unavailable = unavailable;
     this.scanState.total = this.scanState.done + this.queue.length;
@@ -456,7 +640,15 @@ class Library {
       id = this.queue.shift();
       if (id === undefined) break;
       b = this.books[id];
-      if (b && !b.missing) break;
+      if (b && !b.missing) {
+        // a .lit, .pdb … that is not converted yet cannot be read: it has its title card until it is opened (ensureReadable)
+        if (b.convertFrom && !this.converter.cached(b)) {
+          b.indexed = true; b.coverColor = b.coverColor || colorFromString(b.title || titleFromFilename(b.path));
+          this.scanState.done++; this.db.save(); this.notifyBook(id);
+          b = null; continue;
+        }
+        break;
+      }
       b = null;
     }
     if (!b) {
@@ -471,7 +663,8 @@ class Library {
     this.scanState.active = true;
     this.scanState.current = b.title || path.basename(b.path);
     this.emit('library:scan', this.scanState);
-    indexer.webContents.send('index-job', { id, url: `book://${id}/${encodeURIComponent(path.basename(b.path))}`, format: b.format, name: path.basename(b.path), size: b.size });
+    const readName = path.basename(this.getBookPath(id) || b.path);
+    indexer.webContents.send('index-job', { id, url: `book://${id}/${encodeURIComponent(readName)}`, format: b.format, name: readName, size: b.size });
     // watchdog scales with file size (a 400 MB PDF on a cold disk is not "broken")
     const budget = Math.min(12 * 60000, Math.max(60000, 45000 + (b.size / 1048576) * 3000));
     this.indexTimeout = setTimeout(() => {
@@ -491,57 +684,74 @@ class Library {
   }
 
   async onIndexResult(id, result) {
-    const current = !!(this.indexing && this.indexing.id === id);
-    if (current) { clearTimeout(this.indexTimeout); this.indexing = null; }
+    const job = this.indexing && this.indexing.id === id ? this.indexing : null;
+    const current = !!job;
+    if (current) clearTimeout(this.indexTimeout);
+    const release = () => { if (current && this.indexing === job) this.indexing = null; };
     const b = this.books[id];
-    if (!b) { if (current) setTimeout(() => this.pumpIndex(), 10); return; }
+    if (!b) { release(); if (current) setTimeout(() => this.pumpIndex(), 10); return; }
     if (!current && (!result || result.error)) return;   // late failure for a book we moved on from
-    if (result.error) {
-      const transient = /timeout|crash|destroy|busy|abort|network|EBUSY|EPERM/i.test(String(result.error));
-      b.indexAttempts = (b.indexAttempts || 0) + 1;
-      b.indexError = String(result.error);
-      b.indexed = !transient || b.indexAttempts >= MAX_INDEX_ATTEMPTS;
-      // retry at the end of the queue; the try counts as done below, so the total grows with it (the HUD shows done/total)
-      if (!b.indexed && !this.queue.includes(id)) { this.queue.push(id); if (current) this.scanState.total++; }
-    } else {
-      b.indexError = null;
-      b.indexAttempts = 0;
-      // the indexer window cannot open DOCX and RTF: their text and metadata come from the main process
-      if ((b.format === 'docx' || b.format === 'rtf') && !result.textSample) result = await withMainProcessText(b, result);
-      // title, author, language, series, publisher, year, subjects, description, pages, ISBN, chess (shelving.js)
-      const sample = S.applyIndexMeta(b, result);
-      this.writeTextSample(id, sample);
-      let keptWeb = false;
-      if (result.cover) {
-        try {
-          const buf = Buffer.from(result.cover.split(',')[1], 'base64');
-          const generated = !!result.coverGenerated;   // the indexer's title card, not an image from the book
-          // page 1 judged: a blank page, one flat colour or plain text is no cover (web-covers.js looks for one)
-          const weak = generated || !result.coverStats ? null : weakKind(result.coverStats);
-          if (b.coverSource === 'web' && (generated || weak || b.coverChoice === 'web' || b.coverChoice === 'own')) {
-            // still no cover of its own (or the reader picked the one from the internet or a picture of their own): it
-            // stays, the book's own one is kept behind it
-            fs.writeFileSync(this.coverBackupPath(id), buf);
-            b.coverBook = { generated, color: result.coverColor || null };
-            keptWeb = true;
-          } else {
-            fs.writeFileSync(this.coverPath(id), buf);
-            if (b.coverSource === 'web') { delete b.coverWeb; delete b.coverBook; b.coverSource = 'book'; try { fs.rmSync(this.coverBackupPath(id), { force: true }); } catch {} }
-            b.hasCover = true;
-            b.coverGenerated = generated;
-            b.coverVersion = (b.coverVersion || 0) + 1;
-          }
-          if (generated || result.coverStats) { b.coverWeak = weak; b.coverCheck = COVER_CHECK; }
-        } catch (e) { console.error('[library] cover write failed', e.message); }
+    try {
+      if (result.error) {
+        const transient = /timeout|crash|destroy|busy|abort|network|EBUSY|EPERM/i.test(String(result.error));
+        b.indexAttempts = (b.indexAttempts || 0) + 1;
+        b.indexError = String(result.error);
+        b.indexed = !transient || b.indexAttempts >= MAX_INDEX_ATTEMPTS;
+        // retry at the end of the queue; the try counts as done below, so the total grows with it (the HUD shows done/total)
+        if (!b.indexed && !this.queue.includes(id)) { this.queue.push(id); if (current) this.scanState.total++; }
+      } else {
+        b.indexError = null;
+        b.indexAttempts = 0;
+        // the indexer window cannot open DOCX and RTF: their text and metadata come from the main process
+        if ((b.format === 'docx' || b.format === 'rtf') && !result.textSample) result = await withMainProcessText(b, result);
+        // removed while its text was read: the queue goes on (the finally below frees the slot first)
+        if (this.books[id] !== b) { if (current) setTimeout(() => this.pumpIndex(), 10); return; }
+        // title, author, language, series, publisher, year, subjects, description, pages, ISBN, chess (shelving.js)
+        const mine = b.calibre ? { description: b.description, subjects: b.subjects } : null;
+        const sample = S.applyIndexMeta(b, result);
+        if (b.calibre) {
+          // calibre's metadata wins over what the file says
+          this.applyCalibreMeta(b);
+          if (b.calibre.hasDescription) b.description = mine.description;
+          if (b.calibre.hasSubjects) b.subjects = mine.subjects;
+        }
+        this.writeTextSample(id, sample);
+        let keptWeb = false;
+        // the cover.jpg of calibre is the book's cover: the indexer's page 1 does not replace it
+        const calibreCover = !!(b.calibre?.coverApplied && b.coverSource !== 'web');
+        if (result.cover && !calibreCover) {
+          try {
+            const buf = Buffer.from(result.cover.split(',')[1], 'base64');
+            const generated = !!result.coverGenerated;   // the indexer's title card, not an image from the book
+            // page 1 judged: a blank page, one flat colour or plain text is no cover (web-covers.js looks for one)
+            const weak = generated || !result.coverStats ? null : weakKind(result.coverStats);
+            if (b.coverSource === 'web' && (generated || weak || b.coverChoice === 'web' || b.coverChoice === 'own')) {
+              // still no cover of its own (or the reader picked the one from the internet or a picture of their own): it
+              // stays, the book's own one is kept behind it
+              fs.writeFileSync(this.coverBackupPath(id), buf);
+              b.coverBook = { generated, color: result.coverColor || null };
+              keptWeb = true;
+            } else {
+              fs.writeFileSync(this.coverPath(id), buf);
+              if (b.coverSource === 'web') { delete b.coverWeb; delete b.coverBook; b.coverSource = 'book'; try { fs.rmSync(this.coverBackupPath(id), { force: true }); } catch {} }
+              b.hasCover = true;
+              b.coverGenerated = generated;
+              b.coverVersion = (b.coverVersion || 0) + 1;
+            }
+            if (generated || result.coverStats) { b.coverWeak = weak; b.coverCheck = COVER_CHECK; }
+          } catch (e) { console.error('[library] cover write failed', e.message); }
+        }
+        if (!keptWeb) b.coverColor = result.coverColor || b.coverColor || colorFromString(b.title);
+        if (!this.queue.includes(id)) b.indexed = true;
+        if (S.needsClassify(b)) this.autoClassify(b, sample);
       }
-      if (!keptWeb) b.coverColor = result.coverColor || b.coverColor || colorFromString(b.title);
-      b.indexed = true;
-      if (S.needsClassify(b)) this.autoClassify(b, sample);
+      if (current) this.scanState.done++;
+      this.db.save();
+      this.notifyBook(id);
+      this.notify();
+    } finally {
+      release();
     }
-    if (current) this.scanState.done++;
-    this.db.save();
-    this.notifyBook(id);
-    this.notify();
     if (current) setTimeout(() => this.pumpIndex(), 10);
   }
 
@@ -734,7 +944,6 @@ class Library {
     return out;
   }
   getBook(id) { const b = this.books[id]; return b ? this.publicBook(b) : null; }
-  getBookPath(id) { return this.books[id]?.path || null; }
   reindex(id) {
     const b = this.books[id];
     if (!b) return;
@@ -825,7 +1034,7 @@ async function withMainProcessText(b, result) {
   }
 }
 /** @returns false when the directory itself could not be read. */
-function walk(dir, out, depth, links = null) {
+function walk(dir, out, depth, links = null, calibres = null) {
   if (depth > MAX_DEPTH) return true;
   let entries;
   try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return false; }
@@ -837,7 +1046,9 @@ function walk(dir, out, depth, links = null) {
     const p = path.join(dir, e.name);
     if (e.isDirectory()) {
       if (skipDir(e.name, pages)) continue;   // "$Temp", the resource folder of a saved web page (shelving.js)
-      walk(p, out, depth + 1, links);
+      // a calibre library inside the folder is read from its database as a whole, not file by file (calibre.js)
+      if (calibres && Cal.detectCalibre(p)) { calibres.push(p); continue; }
+      walk(p, out, depth + 1, links, calibres);
     } else if (e.isFile()) out.push(p);
     else if (links && e.isSymbolicLink()) { out.push(p); links.add(p); }
   }

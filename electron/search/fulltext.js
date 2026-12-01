@@ -15,6 +15,7 @@ const os = require('os');
 const path = require('path');
 const { Worker } = require('worker_threads');
 const { parseQuery, findMatches } = require('./textnorm');
+const { ORDER, hook } = require('../shutdown');
 
 const FORMATS = new Set(['pdf', 'epub', 'mobi', 'azw3', 'fb2', 'fbz', 'cbz', 'txt', 'md', 'html', 'docx', 'rtf']);
 const START_DELAY = 20000;        // the world builds its rooms and compiles its shaders first
@@ -32,7 +33,7 @@ const keyOf = (b) => `${b.contentHash || ''}:${b.size || 0}:${Math.round(b.mtime
 const langOf = (b) => { const l = String(b.language || '').slice(0, 2).toLowerCase(); return l === 'de' || l === 'en' ? l : 'other'; };
 
 /** @param makeTextWindow  tests only: makes a stand-in for the reading window (electron/search/test-fulltext.js) */
-function register({ ipcMain, app, settings, library, broadcast, makeTextWindow = null }) {
+function register({ ipcMain, app, settings, library, broadcast, makeTextWindow = null, onShutdown }) {
   const dir = path.join(app.getPath('userData'), 'fulltext');
   const file = path.join(dir, 'index.sqlite');
   const delay = Number.isFinite(+process.env.COZYSHELVES_FULLTEXT_DELAY) && process.env.COZYSHELVES_FULLTEXT_DELAY !== '' ? +process.env.COZYSHELVES_FULLTEXT_DELAY : START_DELAY;
@@ -76,7 +77,8 @@ function register({ ipcMain, app, settings, library, broadcast, makeTextWindow =
   function closeTextWindow({ failed = null } = {}) {
     const win = textWin;
     textWin = null; textReady = false;
-    if (current) { if (failed) finishCurrent({ state: 'error', error: failed }); else abortCurrent(); }
+    // a job that is being finished (finishCurrent recycles the window) stays the current one until its finish call is back
+    if (current && !current.finishing) { if (failed) finishCurrent({ state: 'error', error: failed }); else abortCurrent(); }
     try { if (win && !win.isDestroyed()) win.destroy(); } catch {}
   }
   /** Memory of the reading window in MB (private bytes where the system reports them). */
@@ -249,7 +251,8 @@ function register({ ipcMain, app, settings, library, broadcast, makeTextWindow =
 
   async function finishCurrent(result) {
     const job = current;
-    current = null;
+    if (!job || job.finishing) return;
+    job.finishing = true;
     lastWork = Date.now();
     // a fresh window after many books, or when this one holds too much
     if (textWin && (++textBooks >= WIN_BOOKS || textWinMB() > WIN_MAX_MB)) closeTextWindow();
@@ -259,8 +262,11 @@ function register({ ipcMain, app, settings, library, broadcast, makeTextWindow =
       addedSinceOptimize++;
       sizeBytes = await call('size');
     } catch (e) { console.warn('[fulltext] finish failed', e.message); }
+    finally {
+      if (current === job) current = null;
+    }
     pushStatus();
-    setTimeout(dispatch, 250);
+    if (!quitting) setTimeout(dispatch, 250);
   }
 
   // ---------------------------------------------------------------- status for the panel and the settings
@@ -444,22 +450,23 @@ function register({ ipcMain, app, settings, library, broadcast, makeTextWindow =
     dispatch();
   }, 1000);
   const syncTick = setInterval(() => sync(), 5000);
-  setTimeout(() => { started = true; if (enabled()) startWorker(); sync(); }, delay);
+  const startTimer = setTimeout(() => { if (quitting) return; started = true; if (enabled()) startWorker(); sync(); }, delay);
   // the reading window has loaded (a new one knows nothing of a book before it)
   ipcMain.on('fulltext:hello', (e) => {
     if (!fromTextWin(e)) return;
     textReady = true; lastWork = Date.now();
     lowerPriority();
-    if (current) current = null;
+    if (current && !current.finishing) current = null;
     sendGate(true);
     dispatch();
   });
-  app.on('before-quit', () => {
+  hook(onShutdown, app)('fulltext', () => {
     quitting = true;
+    clearTimeout(startTimer); clearTimeout(statusTimer); statusTimer = null;
     clearInterval(tick); clearInterval(syncTick);
     try { if (textWin && !textWin.isDestroyed()) textWin.destroy(); } catch {}
     try { worker?.terminate(); } catch {}
-  });
+  }, { order: ORDER.WORK });
 }
 
 module.exports = { register, keyOf, FORMATS };

@@ -20,6 +20,50 @@ export const PIPER_VOICES_FALLBACK = [];
 const synth = typeof speechSynthesis !== 'undefined' ? speechSynthesis : null;
 const WEB_PREFIX = 'web:';
 const SENTENCE_PAUSE_MS = 180;
+// Chromium and Android's speech service hang or swallow the next utterance when speak() follows cancel() at once:
+// nothing is spoken before this much time has passed since the last cancel
+const CANCEL_GAP_MS = 150;
+// a sentence longer than this is spoken in pieces (one long utterance is cut off or stalls on some engines)
+const CHUNK_MAX_CHARS = 200;
+let lastCancelAt = -1e9;
+/** speechSynthesis.cancel() with a note of when it happened (see CANCEL_GAP_MS). */
+function cancelSpeech() {
+  if (!synth) return;
+  lastCancelAt = performance.now();
+  try { synth.cancel(); } catch {}
+}
+/**
+ * The pieces a text is spoken in: short text as it is, longer text at its sentence ends (the splitter of the reader)
+ * and, where one sentence is still too long, at commas or spaces. Never empty for a non-empty text.
+ */
+export function speechChunks(text, lang = 'auto', max = CHUNK_MAX_CHARS) {
+  const t = String(text || '').trim();
+  if (!t) return [];
+  if (t.length <= max) return [t];
+  let parts = [];
+  try { parts = splitSentences(t, lang, { maxLen: max }); } catch { parts = []; }
+  if (!parts.length) parts = [t];
+  const out = [];
+  for (const p of parts) {
+    let rest = p.trim();
+    while (rest.length > max) {
+      const win = rest.slice(0, max);
+      let cut = Math.max(win.lastIndexOf(', '), win.lastIndexOf('; '), win.lastIndexOf(': ')) + 1;
+      if (cut < max / 3) cut = win.lastIndexOf(' ');
+      if (cut < max / 3) cut = max;
+      out.push(rest.slice(0, cut).trim());
+      rest = rest.slice(cut).trim();
+    }
+    if (rest) out.push(rest);
+  }
+  // pieces of a word or two sound like stutter: they go to the neighbour when both fit
+  const merged = [];
+  for (const p of out) {
+    if (merged.length && (p.length < 12 || merged[merged.length - 1].length < 12) && merged[merged.length - 1].length + 1 + p.length <= max) merged[merged.length - 1] += ' ' + p;
+    else merged.push(p);
+  }
+  return merged.length ? merged : [t];
+}
 
 let settingsCache = null;
 async function getSettings() {
@@ -33,15 +77,32 @@ const ttsSettings = () => settingsCache?.tts || {};
 // ---- the voices of the browser ------------------------------------------------------------------------------------
 let voiceList = [];
 let voicesReady = null;
+let voicesWatched = false;
+function refreshVoices() {
+  if (!synth) return [];
+  const next = synth.getVoices() || [];
+  if (next.length || !voiceList.length) voiceList = next;
+  return voiceList;
+}
 function loadVoices() {
   if (!synth) return Promise.resolve([]);
+  if (!voicesWatched) {
+    voicesWatched = true;
+    synth.addEventListener?.('voiceschanged', () => {
+      const prev = voiceList.length;
+      refreshVoices();
+      if (voiceList.length !== prev) emitStatus();
+    });
+  }
+  if (voiceList.length) return Promise.resolve(voiceList);
   if (voicesReady) return voicesReady;
   voicesReady = new Promise((resolve) => {
-    const take = () => { voiceList = synth.getVoices() || []; if (voiceList.length) { resolve(voiceList); return true; } return false; };
+    const take = () => { refreshVoices(); if (voiceList.length) { resolve(voiceList); return true; } return false; };
     if (take()) return;
     // Chromium hands the list out asynchronously; some builds never fire the event when the list is empty
-    const t = setTimeout(() => { take(); resolve(voiceList); }, 1500);
-    synth.addEventListener?.('voiceschanged', () => { if (take()) clearTimeout(t); }, { once: true });
+    const onCh = () => { if (take()) { clearTimeout(t); synth.removeEventListener?.('voiceschanged', onCh); } };
+    const t = setTimeout(() => { synth.removeEventListener?.('voiceschanged', onCh); take(); if (!voiceList.length) voicesReady = null; resolve(voiceList); }, 1500);
+    synth.addEventListener?.('voiceschanged', onCh);
   });
   return voicesReady;
 }
@@ -91,14 +152,20 @@ function createSession(sentences, opts = {}) {
   const forced = opts.lang === 'de' || opts.lang === 'en' ? opts.lang : null;
   const majority = () => { const n = { de: 0, en: 0 }; for (const it of items) if (it.preset) n[it.preset] += it.text.length; return n.de + n.en ? (n.de >= n.en ? 'de' : 'en') : null; };
   const base = forced || majority() || detectLanguage(items.slice(0, 20).map((x) => x.text).join(' ')) || null;
-  const s = { id: ++sessionSeq, lang: base || 'de', total: items.length, index: -1, stopped: false, paused: false, playing: false, started: false, ended: false, timeline: [], t0: performance.now(), firstAudioMs: null, utter: null, gen: 0 };
+  const s = { id: ++sessionSeq, lang: base || 'de', total: items.length, index: -1, stopped: false, paused: false, playing: false, started: false, ended: false, timeline: [], t0: performance.now(), firstAudioMs: null, utter: null, gen: 0, piece: 0 };
   let speed = 1, voices = { en: null, de: null };
   function prepare() {
     const t = ttsSettings();
     speed = Math.min(2, Math.max(0.5, Number(opts.speed) || Number(t.speed) || 1));
     if (!base) s.lang = normalizeLangCode(settingsCache?.language) === 'en' ? 'en' : 'de';
-    const chosenEn = String(opts.voice || '').startsWith(WEB_PREFIX) ? opts.voice : t.englishVoice;
-    const chosenDe = String(opts.voice || '').startsWith(WEB_PREFIX) ? opts.voice : t.germanVoice;
+    let ovLang = null;
+    if (String(opts.voice || '').startsWith(WEB_PREFIX)) {
+      const uri = opts.voice.slice(WEB_PREFIX.length);
+      const found = voiceList.find((x) => x.voiceURI === uri);
+      if (found) ovLang = langOfVoice(found);
+    }
+    const chosenEn = ovLang === 'en' ? opts.voice : t.englishVoice;
+    const chosenDe = ovLang === 'de' ? opts.voice : t.germanVoice;
     voices = { en: pickVoice('en', chosenEn), de: pickVoice('de', chosenDe) };
   }
   const langOf = (it) => it.preset || s.lang;
@@ -109,7 +176,7 @@ function createSession(sentences, opts = {}) {
     if (s.stopped) return;
     s.stopped = true; s.playing = false;
     const gen = ++s.gen;
-    try { if (synth && (synth.speaking || synth.pending)) synth.cancel(); } catch {}
+    if (synth && (synth.speaking || synth.pending)) cancelSpeech();
     sessions.delete(session);
     try { audio.duck?.(false, 'tts'); } catch {}
     mediaFocus.changed();
@@ -117,13 +184,29 @@ function createSession(sentences, opts = {}) {
     if (!stopped && !s.ended) { s.ended = true; try { opts.onEnd?.(); } catch (e) { console.warn('[tts-web] onEnd', e); } }
     void gen;
   }
-  function speakAt(i) {
+  /**
+   * Speaks piece `c` of sentence `i` (a long sentence is spoken in several utterances; the caller's sentence indices are
+   * those of `sentences`, onSentence(i) comes once per sentence when its first piece starts). `announce` is false while
+   * the following pieces of a sentence that was already announced go on.
+   */
+  function speakAt(i, c = 0, announce = true) {
     if (s.stopped || !synth) return;
+    while (i < items.length && !items[i].text) { i++; c = 0; announce = true; }
     if (i >= items.length) { finish(false); return; }
+    // a speak() right after a cancel() is lost on some engines: wait out the gap first
+    const wait = CANCEL_GAP_MS - (performance.now() - lastCancelAt);
+    if (wait > 0) {
+      const my = ++s.gen;
+      setTimeout(() => { if (my === s.gen && !s.stopped && !s.paused) speakAt(i, c, announce); }, wait);
+      return;
+    }
     const it = items[i];
     const gen = ++s.gen;
     s.index = i;
-    const u = new SpeechSynthesisUtterance(spoken(it));
+    const pieces = speechChunks(spoken(it), langOf(it));
+    if (c >= pieces.length) c = pieces.length - 1;
+    s.piece = c;
+    const u = new SpeechSynthesisUtterance(pieces[c] || spoken(it));
     const lang = langOf(it);
     const v = voices[lang] || voices[lang === 'de' ? 'en' : 'de'];
     if (v) u.voice = v;
@@ -136,14 +219,15 @@ function createSession(sentences, opts = {}) {
       if (s.firstAudioMs == null) s.firstAudioMs = performance.now() - s.t0;
       s.timeline.push({ index: i, start: (performance.now() - s.t0) / 1000, late: false, synthMs: performance.now() - startedAt });
       if (s.timeline.length > 500) s.timeline.splice(0, s.timeline.length - 500);
-      try { opts.onSentence?.(i); } catch (e) { console.warn('[tts-web] onSentence', e); }
+      if (announce) { try { opts.onSentence?.(i); } catch (e) { console.warn('[tts-web] onSentence', e); } }
       emitStatus();
     };
     u.onend = () => {
       if (gen !== s.gen || s.stopped) return;
       const tl = s.timeline[s.timeline.length - 1]; if (tl && tl.index === i) tl.end = (performance.now() - s.t0) / 1000;
       s.playing = false;
-      setTimeout(() => { if (gen === s.gen && !s.stopped && !s.paused) speakAt(i + 1); }, SENTENCE_PAUSE_MS);
+      const more = c + 1 < pieces.length;
+      setTimeout(() => { if (gen === s.gen && !s.stopped && !s.paused) { if (more) speakAt(i, c + 1, false); else speakAt(i + 1); } }, more ? 60 : SENTENCE_PAUSE_MS);
     };
     u.onerror = (e) => {
       if (gen !== s.gen || s.stopped) return;
@@ -169,7 +253,7 @@ function createSession(sentences, opts = {}) {
       if (s.stopped || s.paused) return;
       s.paused = true;
       // pause() of speechSynthesis is unreliable across browsers: the sentence is cancelled and spoken again on resume
-      s.gen++; try { synth?.cancel(); } catch {}
+      s.gen++; cancelSpeech();
       s.playing = false;
       emitStatus();
     },
@@ -177,13 +261,15 @@ function createSession(sentences, opts = {}) {
       if (s.stopped || !s.paused) return;
       s.paused = false;
       mediaFocus.claim('tts');
-      speakAt(Math.max(0, s.index));
+      speakAt(Math.max(0, s.index), Math.max(0, s.piece || 0), false);
     },
     stop() { finish(true); },
+    /** speechSynthesis has no output gain: a fade does nothing here, the sleep timer just stops at its end */
+    setVolume() {},
     skip(delta = 1) {
       if (s.stopped) return;
       const next = Math.max(0, Math.min(items.length, (s.index < 0 ? 0 : s.index) + (delta || 1)));
-      s.gen++; try { synth?.cancel(); } catch {}
+      s.gen++; cancelSpeech();
       s.paused = false;
       speakAt(next);
     },
@@ -191,7 +277,7 @@ function createSession(sentences, opts = {}) {
       if ('voice' in patch) opts.voice = patch.voice || undefined;
       if ('speed' in patch) opts.speed = patch.speed;
       prepare();
-      if (!s.stopped && !s.paused && s.index >= 0) { s.gen++; try { synth?.cancel(); } catch {} speakAt(s.index); }
+      if (!s.stopped && !s.paused && s.index >= 0) { s.gen++; cancelSpeech(); speakAt(s.index, s.piece || 0, false); }
     },
   };
   sessions.add(session);
@@ -233,7 +319,7 @@ export const ttsClient = {
   async missingVoice() { return null; },
   async missingGermanVoice() { return null; },
   speak(sentences, opts = {}) {
-    const list = (Array.isArray(sentences) ? sentences : [String(sentences ?? '')]).map((x) => String(x ?? '').trim()).filter(Boolean);
+    const list = (Array.isArray(sentences) ? sentences : [String(sentences ?? '')]).map((x) => String(x ?? '').trim());
     this.stopAll();
     return createSession(list, opts);
   },

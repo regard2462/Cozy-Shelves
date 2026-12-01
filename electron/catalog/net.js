@@ -6,6 +6,7 @@
 'use strict';
 const path = require('path');
 const C = require('../feeds/common');
+const { AuthCache, authorized } = require('./http-auth');
 
 const MEMO_TTL = 10 * 60 * 1000;
 const STREAM_CONNECT_TIMEOUT = 30000;
@@ -16,11 +17,16 @@ const isDowngradable = (err) => DOWNGRADE_RE.test(String((err && err.message) ||
 const hostOf = (url) => { try { return new URL(url).hostname.toLowerCase(); } catch { return null; } };
 const toHttp = (url) => String(url).replace(/^https:/i, 'http:');
 
-function createNet({ cacheDir, ua, io } = {}) {
+/**
+ * @param credentials  (url) → { user, password } or null: the login of the one server the user entered for the catalogue (settings
+ *                     catalogOpds); other hosts never get it (http-auth.js answers Basic and Digest challenges)
+ */
+function createNet({ cacheDir, ua, io, credentials } = {}) {
   const memo = new Map();
   const cache = cacheDir ? new C.DiskCache(path.join(cacheDir), { memoryLimit: 20 }) : null;
   // hosts that answered only over plain http (learned at runtime, e.g. www.zeno.org)
   const httpOnly = new Set();
+  const authCache = new AuthCache();
   const F = { fetchText: C.fetchText, fetchJson: C.fetchJson, fetchRaw: C.fetchRaw, fetchStream: defaultStream, ...(io || {}) };
   // No blanket 'Api-User-Agent': only the MediaWiki APIs ask for it (mediawiki.js sets it per call);
   // on every other host it is just an unusual header for bot management to score on.
@@ -34,11 +40,13 @@ function createNet({ cacheDir, ua, io } = {}) {
     if (!C.isWebAddress(target)) throw new Error('not a web address: ' + target.slice(0, 120));
     const host = hostOf(target);
     if (host && httpOnly.has(host) && /^https:/i.test(target)) target = toHttp(target);
+    // fn(url, extraHeaders): the extra headers carry the login for the user's own server (if this address is that server)
+    const run = (u) => authorized(authCache, credentials ? credentials(u) : null, u, 'GET', (extra) => fn(u, extra));
     try {
-      return await fn(target);
+      return await run(target);
     } catch (e) {
       if (!/^https:/i.test(target) || !isDowngradable(e)) throw e;
-      const r = await fn(toHttp(target));
+      const r = await run(toHttp(target));
       if (host) httpOnly.add(host);
       return r;
     }
@@ -55,7 +63,7 @@ function createNet({ cacheDir, ua, io } = {}) {
       const key = `j:${url}|${(opts.headers && opts.headers.Accept) || ''}`;
       const hit = memoGet(key, opts.ttl ?? MEMO_TTL);
       if (hit !== undefined) return hit;
-      const data = await attempt(url, (u) => F.fetchJson(u, { timeout: opts.timeout || 20000, ua: opts.ua || net.ua, headers: headers(opts.headers) }));
+      const data = await attempt(url, (u, x) => F.fetchJson(u, { timeout: opts.timeout || 20000, ua: opts.ua || net.ua, headers: headers({ ...opts.headers, ...x }) }));
       if ((opts.ttl ?? MEMO_TTL) > 0) memoSet(key, data);
       return data;
     },
@@ -75,15 +83,15 @@ function createNet({ cacheDir, ua, io } = {}) {
       const key = `t:${url}|${opts.xml ? 'x' : ''}|${(opts.headers && opts.headers.Accept) || ''}`;
       const hit = memoGet(key, opts.ttl ?? MEMO_TTL);
       if (hit !== undefined) return hit;
-      const r = await attempt(url, (u) => F.fetchText(u, { timeout: opts.timeout || 25000, ua: opts.ua || net.ua, headers: headers(opts.headers), xml: !!opts.xml }));
+      const r = await attempt(url, (u, x) => F.fetchText(u, { timeout: opts.timeout || 25000, ua: opts.ua || net.ua, headers: headers({ ...opts.headers, ...x }), xml: !!opts.xml, cache: opts.cache }));
       if (r.ok && (opts.ttl ?? MEMO_TTL) > 0) memoSet(key, r);
       return r;
     },
-    raw(url, opts = {}) { return attempt(url, (u) => F.fetchRaw(u, { timeout: opts.timeout || 30000, ua: opts.ua || net.ua, headers: headers(opts.headers) })); },
+    raw(url, opts = {}) { return attempt(url, (u, x) => F.fetchRaw(u, { timeout: opts.timeout || 30000, ua: opts.ua || net.ua, headers: headers({ ...opts.headers, ...x }), cache: opts.cache })); },
     /** Streaming fetch with a connect deadline (Electron net.fetch when available). Returns the Response. */
     stream(url, opts = {}) {
-      return attempt(url, (u) => F.fetchStream(u, {
-        headers: { 'User-Agent': net.ua, 'Accept-Language': 'de-DE,de;q=0.9,en;q=0.7', ...headers(opts.headers) },
+      return attempt(url, (u, x) => F.fetchStream(u, {
+        headers: { 'User-Agent': net.ua, 'Accept-Language': 'de-DE,de;q=0.9,en;q=0.7', ...headers({ ...opts.headers, ...x }) },
         signal: opts.signal, timeout: opts.timeout || STREAM_CONNECT_TIMEOUT,
       }));
     },
@@ -108,7 +116,8 @@ async function defaultStream(url, { headers, signal, timeout = STREAM_CONNECT_TI
     else signal.addEventListener('abort', () => ctrl.abort(signal.reason), { once: true });
   }
   try {
-    const res = await doFetch(url, { method: 'GET', redirect: 'follow', signal: sig, headers });
+    // a login we send ourselves (http-auth.js) is the only one: Chromium's own memory of an earlier login must not answer for a wrong one
+    const res = await doFetch(url, { method: 'GET', redirect: 'follow', signal: sig, headers, ...(headers && headers.Authorization ? { credentials: 'omit', cache: 'no-store' } : {}) });
     return res;
   } catch (e) {
     if (ctrl.signal.aborted && !(signal && signal.aborted)) throw new Error('Zeitüberschreitung beim Verbinden mit ' + url);

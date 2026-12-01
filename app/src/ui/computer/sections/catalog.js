@@ -268,7 +268,7 @@ export async function mount(root, s, params = {}) {
       fact(T('Hinzugefügt', 'Added'), b.addedAt ? fmtDate(b.addedAt, L) : null),
       fact(T('Zuletzt gelesen', 'Last read'), lastRead),
       fact(T('Geöffnet', 'Opened'), b.timesOpened ? T('{n}-mal', '{n} times', { n: b.timesOpened }) : null),
-      fact(T('Einordnung', 'Shelving'), b.departmentSource === 'manual' ? T('manuell', 'manual') : b.departmentSource === 'auto' ? T('automatisch', 'automatic') : T('nach Ordnern', 'by folders')),
+      fact(T('Einordnung', 'Shelving'), b.departmentSource === 'manual' ? T('manuell', 'manual') : b.departmentSource === 'auto' ? T('automatisch', 'automatic') : b.departmentSource === 'calibre' ? T('nach calibre', 'by calibre') : T('nach Ordnern', 'by folders')),
       fact(T('Datei', 'File'), h('span.term-file', h('span.term-path', { title: b.path || '' }, b.relPath || b.path || ''),
         // the browser version cannot open the Explorer (core/platform.js)
         has('revealFile') ? h('button.term-linkbtn', { type: 'button', tabindex: -1, onclick: () => { sfx.click(); actions[4].run(); } }, icon('file'), T('Im Explorer zeigen', 'Show in Explorer'), h('kbd.term-key', '5')) : null)));

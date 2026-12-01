@@ -47,7 +47,8 @@ module.exports = async ({ app, page, shot, sleep }) => {
     audio.sfx = (name, o) => { H.sfx.push({ name, surface: o?.surface || null, wet: o?.wet ?? null, dry: o?.dry ?? null, bob: +p.bob.toFixed(4), t: performance.now() }); return orig(name, o); };
     H.base = { ...w.settings };
     H.set = (patch) => { w.applySettings({ ...w.settings, ...patch }); w.env?.set({ hour: w.currentHour() }); };
-    H.reset = () => { w.applySettings({ ...H.base, timeMode: 'fixed', fixedHour: 12, weather: 'clear', season: 'spring' }); w.env?.set({ hour: 12 }); };
+    // (the season at once: it blends in over minutes, and the calendar's winter would leave snow under the feet)
+    H.reset = () => { w.applySettings({ ...H.base, timeMode: 'fixed', fixedHour: 12, weather: 'clear', season: 'spring' }); w.env?.set({ hour: 12 }); w.env?.garden?.seasons?.settle(); };
     H.pose = (x, z, yaw = 0) => {
       if (w.actions.seatedId) w.actions.leaveSeat();
       p.transition = null; p.keys.clear(); p.setPose(x, z, yaw, 0); p.update(0.001);
@@ -614,6 +615,20 @@ module.exports = async ({ app, page, shot, sleep }) => {
     console.log('LOAD ' + JSON.stringify(load));
     const m = (a, k) => +(a.reduce((x, y) => x + y[k], 0) / a.length).toFixed(2);
     check('a busy evening on the jetty: frame times with the soundscape as without it (within noise)', m(load.on, 'mean') < m(load.off, 'mean') * 1.1 + 0.5, { withSoundscape: { mean: m(load.on, 'mean'), p95: m(load.on, 'p95') }, without: { mean: m(load.off, 'mean'), p95: m(load.off, 'p95') }, longTasks: load.longTasks.length, layers: load.layers });
+  }
+
+  // ---- all volumes at 0: the audio thread stops after the fade and runs again with the first sound (engine.js) -----
+  {
+    const vols = await cc(() => window.__snd.audio.setVolumes({}));
+    await cc(() => window.__snd.audio.setVolumes({ music: 0, ambient: 0, sfx: 0 }));
+    await sleep(2600);
+    const silent = await cc(() => window.__snd.audio.ctx.state);
+    await cc(() => window.__snd.audio.setVolumes({ ambient: 0.3 }));
+    await sleep(600);
+    const back = await cc(() => window.__snd.audio.ctx.state);
+    await cc((v) => window.__snd.audio.setVolumes(v), vols);
+    await sleep(600);
+    check('all volumes at 0 stop the audio thread, a volume above 0 starts it again', silent === 'suspended' && back === 'running', { silent, back });
   }
 
   await cc(() => window.__snd.reset());

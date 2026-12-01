@@ -40,6 +40,8 @@
 .cat-source-name { font-family: var(--font-display); font-weight: 600; font-size: 22px; line-height: 1.15; letter-spacing: -.01em; }
 .cat-source-desc { font-size: 14px; color: var(--text-3); line-height: 1.4; max-width: 900px; }
 .cat-search-row { display: flex; align-items: center; gap: 8px; }
+.cat-opds-config { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; }
+.cat-opds-config .cat-opds-field { flex: 1 1 180px; min-width: 0; }
 .cat-search-icon { font-size: 16px; color: var(--text-3); }
 .cat-search { flex: 1; font-size: 16px; padding: 9px 16px; border-radius: 999px; }
 .cat-lang { width: 150px; padding: 8px 12px; border-radius: 999px; }

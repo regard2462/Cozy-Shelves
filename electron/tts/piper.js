@@ -321,9 +321,12 @@ function ready(entry) {
   };
 }
 
-function remove(id) {
+async function remove(id) {
   const entry = entryFor(id);
   if (!entry) return false;
+  // a download still running ends first (on Windows its open .part file could not be deleted otherwise)
+  const running = downloads.get(id);
+  if (cancel(id)) { try { await running.promise; } catch {} }
   for (const f of filesFor(entry)) {
     for (const p of [f.dest, f.dest + '.part']) {
       try { if (fs.existsSync(p)) fs.unlinkSync(p); } catch {}
@@ -357,6 +360,6 @@ function register(context) {
   });
 }
 
-function shutdown() { for (const [, st] of downloads) st.aborted = true; }
+function shutdown() { for (const id of [...downloads.keys()]) cancel(id); }
 
 module.exports = { register, shutdown, voices, ensure, status, remove, cancel, CATALOGUE, DEFAULT_VOICE, _internal: { baseDir, modelPath, configPath, filesFor, installed, downloadFile, setContext: (c) => { ctx = c; } } };

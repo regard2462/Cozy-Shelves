@@ -31,9 +31,11 @@ function fileNameFor(item, ext) {
 
 /** Library target folder: first folder with mode 'auto', else the first one. */
 function libraryFolder(settings) {
-  const folders = settings.get('folders') || [];
+  // a calibre library is never written to: the books of the catalogue go to another folder
+  const { detectCalibre } = require('../library/calibre');
+  const folders = (settings.get('folders') || []).filter((x) => x && x.path && !detectCalibre(x.path));
   const f = folders.find((x) => x && x.mode === 'auto') || folders[0];
-  if (!f || !f.path) throw new Error('Kein Bücherordner eingerichtet. Bitte zuerst in den Einstellungen einen Ordner wählen.');
+  if (!f || !f.path) throw new Error('Kein Bücherordner eingerichtet. Bitte zuerst in den Einstellungen einen Ordner wählen (in eine calibre-Bibliothek wird nichts geladen).');
   return f.path;
 }
 

@@ -79,7 +79,7 @@ class AudioEngine {
 
   // ------------------------------------------------------------ lifecycle
   init(opts = {}) {
-    if (this.ctx) { if (this.ctx.state === 'suspended' && !this._userSuspended) this.ctx.resume().catch(() => {}); return this; }
+    if (this.ctx) { if (this.ctx.state === 'suspended' && !this._userSuspended && !this._silent) this.ctx.resume().catch(() => {}); return this; }
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) { console.warn('[audio] Web Audio not available'); return this; }
     try {
@@ -124,7 +124,7 @@ class AudioEngine {
     if (Object.keys(v).length) this.setVolumes(v);
   }
   suspend() { this._userSuspended = true; this.player.pause(); return this.ctx ? this.ctx.suspend().catch(() => {}) : Promise.resolve(); }
-  resume() { this._userSuspended = false; this.player.resume(); return this.ctx ? this.ctx.resume().catch(() => {}) : Promise.resolve(); }
+  resume() { this._userSuspended = false; this.player.resume(); return this.ctx && !this._silent ? this.ctx.resume().catch(() => {}) : Promise.resolve(); }
   _tick() {
     if (!this.ctx) return;
     const t = this.ctx.currentTime + (document.hidden ? LOOKAHEAD_HIDDEN : LOOKAHEAD);
@@ -134,6 +134,8 @@ class AudioEngine {
   /** The world whose sounds play (main.js, once the world exists): the soundscape follows its weather, its hour, the
    *  season, the fire, the clock, the door and the camera. */
   attachWorld(world) { this.scape.attach(world); if (this.ctx) this._tick(); }
+  /** A frog drops into the lake at (x, z): the plop is heard from there (soundscape.splash). */
+  splash(x, z, size = 1) { try { return this.scape.splash(x, z, size); } catch (e) { console.error('[audio] splash', e); return null; } }
   /**
    * A footstep on the ground under the player (world.js → main.js: onStep and onLand). o: { run, speed (m/s), landing,
    * impact (m/s) }. The surface, a wet ground in the rain and the outdoors (no room around the step) come from the
@@ -158,6 +160,16 @@ class AudioEngine {
     rampTo(this.graph.music.vol.gain, vcurve(this.volumes.music), t, seconds);
     rampTo(this.graph.ambient.vol.gain, vcurve(this.volumes.ambient), t, seconds);
     rampTo(this.graph.sfx.vol.gain, vcurve(this.volumes.sfx), t, seconds);
+    this._syncSilent(seconds);
+  }
+  /** All three volumes at 0: nothing can be heard, so the audio thread stops after the fade (it cost about 7 % of a
+   *  core for reverbs and the soundscape at rest) and starts again with the first volume above 0. */
+  _syncSilent(seconds) {
+    const silent = this.volumes.music <= 0 && this.volumes.ambient <= 0 && this.volumes.sfx <= 0;
+    clearTimeout(this._silentTimer);
+    this._silent = silent;
+    if (silent) this._silentTimer = setTimeout(() => { if (this._silent && this.ctx.state === 'running') this.ctx.suspend().catch(() => {}); }, (seconds + 1) * 1000);
+    else if (!this._userSuspended && this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
   }
   /**
    * Lower the music while something else speaks or plays. Several sources can duck at the same time (podcast,
@@ -217,19 +229,30 @@ class AudioEngine {
     if (!opts.loop && name !== 'purr' && this.lastSfx[name] && now - this.lastSfx[name] < 25) return null; // de-bounce double triggers
     this.lastSfx[name] = now;
     try {
+      const isLoop = name === 'purr' || !!opts.loop;
+      if (isLoop && this.loops[name]) return this.loops[name];
       const t = this.ctx.currentTime + 0.01;
       // outside there is no room round a sound: past the room's reverberation
       const dry = opts.dry ?? (this.scape.listener ? !this.scape.listener.inside : false);
       const bus = dry ? this.graph.sfx.vol : this.graph.sfx.in;
-      let dest = bus;
-      if (opts.volume != null) { const g = gainNode(this.ctx, clamp(opts.volume, 0, 2)); g.connect(bus); dest = g; }
-      if (name === 'purr' || opts.loop) {
-        if (this.loops[name]) return this.loops[name];
+      let dest = bus, volGain = null;
+      if (opts.volume != null) { volGain = gainNode(this.ctx, clamp(opts.volume, 0, 2)); volGain.connect(bus); dest = volGain; }
+      if (isLoop) {
         const h = fn(this.ctx, dest, t, opts);
-        if (h && h.stop) this.loops[name] = h;
+        if (h && h.stop) {
+          const origStop = h.stop.bind(h);
+          h.stop = (at) => { origStop(at); if (volGain) { const g = volGain; volGain = null; setTimeout(() => { try { g.disconnect(); } catch {} }, 1500); } };
+          this.loops[name] = h;
+        } else if (volGain) { try { volGain.disconnect(); } catch {} }
         return h;
       }
-      return fn(this.ctx, dest, t, opts) || null;
+      const res = fn(this.ctx, dest, t, opts) || null;
+      if (volGain) {
+        const ms = res?.end ? Math.max(500, Math.round((res.end - this.ctx.currentTime) * 1000) + 500) : 6000;
+        const g = volGain;
+        setTimeout(() => { try { g.disconnect(); } catch {} }, ms);
+      }
+      return res;
     } catch (e) { console.error('[audio] sfx', name, e); return null; }
   }
   stopSfx(name) {

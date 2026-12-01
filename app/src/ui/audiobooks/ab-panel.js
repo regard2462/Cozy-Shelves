@@ -3,7 +3,7 @@
 //   Player:     cover, title, author, narrator, series; sliders over the whole book and the chapter; back 15 s,
 //               forward 30 s, previous and next chapter; speed; sleep timer; the chapters (a click jumps there)
 // The player itself (ab-player.js) lives on when the panel closes. Keys: Space play or pause, ← / → 15 s back and 30 s
-// forward, Esc from the player back to the list, Alt+← / Alt+→ back and forward; every control is a button.
+// forward, B a bookmark, Esc from the player back to the list, Alt+← / Alt+→ back and forward; every control is a button.
 import { h, clear } from '../../core/dom.js';
 import { tr, i18n } from '../../core/i18n.js';
 import { createNavHistory } from '../nav-history.js';
@@ -23,7 +23,7 @@ export async function mount(container, ctx, params = {}) {
   abStore.start();
   let sort = 'recent';
   try { const s = localStorage.getItem(SORT_KEY); if (SORTS.includes(s)) sort = s; } catch {}
-  const st = { view: 'library', id: null, query: '', detail: null, token: 0 };
+  const st = { view: 'library', id: null, query: '', detail: null, token: 0, chapQuery: '' };
   const sfx = (n) => ctx.audio?.sfx?.(n);
 
   const panel = h('div.panel.ab-panel', { role: 'dialog', 'aria-label': tr({ de: 'Hörbücher', en: 'Audiobooks' }) });
@@ -212,7 +212,7 @@ export async function mount(container, ctx, params = {}) {
       h('div.ab-book-actions',
         h('button.btn.small.ghost', { onclick: () => { player.markFinished(b.id, !b.progress?.finished); } }, b.progress?.finished ? tr({ de: 'Als ungehört markieren', en: 'Mark as not finished' }) : tr({ de: 'Als gehört markieren', en: 'Mark as finished' })),
         h('button.btn.small.ghost', { title: b.path || '', onclick: () => abStore.reveal(b.id) }, tr({ de: 'Im Ordner zeigen', en: 'Show in folder' }))));
-    const main = h('div.ab-book-main', playerBox(b), chapterList(b));
+    const main = h('div.ab-book-main', playerBox(b), bookmarkBox(b), chapterList(b));
     body.appendChild(h('div.ab-book', side, main));
     syncPlayer(player.state, true);
   }
@@ -227,6 +227,8 @@ export async function mount(container, ctx, params = {}) {
     const playBtn = btn('.main', '▶', tr({ de: 'Abspielen (Leertaste)', en: 'Play (Space)' }), () => { if (isCur()) player.toggle(); else playBook(b.id); }, false);
     const rateBtn = h('button.btn.small.ab-rate', { type: 'button', 'aria-haspopup': 'menu', title: tr({ de: 'Geschwindigkeit', en: 'Speed' }), onclick: (e) => { e.stopPropagation(); rateMenu(rateBtn); } });
     const sleepBtn = h('button.btn.small.ab-sleep', { type: 'button', 'aria-haspopup': 'menu', title: tr({ de: 'Schlaftimer', en: 'Sleep timer' }), onclick: (e) => { e.stopPropagation(); sleepMenu(sleepBtn); } });
+    const bmBtn = h('button.btn.small.ab-bm-add', { type: 'button', title: tr({ de: 'Lesezeichen setzen (B)', en: 'Add a bookmark (B)' }), onclick: () => addBookmark() }, '🔖 ' + tr({ de: 'Lesezeichen', en: 'Bookmark' }));
+    curOnly.push(bmBtn);
     const vol = h('input.range.ab-volume', { type: 'range', min: 0, max: 1, step: 0.02, value: player.state.volume, 'aria-label': tr({ de: 'Lautstärke', en: 'Volume' }), oninput: (e) => player.setVolume(+e.target.value) });
     const err = h('div.ab-error.hidden');
     const seekFrom = (slider, kind) => {
@@ -257,9 +259,50 @@ export async function mount(container, ctx, params = {}) {
         btn('.skip', h('span', '+30'), tr({ de: '30 Sekunden vor (→)', en: 'Forward 30 seconds (→)' }), () => (isCur() ? player.skip(30) : null)),
         btn('', '⏭', tr({ de: 'Nächstes Kapitel', en: 'Next chapter' }), () => (isCur() ? player.nextChapter() : null))),
       h('div.ab-seekrow.book', bookCur, bookSlider, bookLeft),
-      h('div.ab-extra', rateBtn, sleepBtn, h('span.ab-vol', { 'aria-hidden': 'true' }, '🔉'), vol),
+      h('div.ab-extra', rateBtn, sleepBtn, bmBtn, h('span.ab-vol', { 'aria-hidden': 'true' }, '🔉'), vol),
       err);
   }
+  // ---- bookmarks: B or the button sets one at the current place, a click jumps there ----------------------------
+  const FILTER_FROM = 30;   // an audiobook with more chapters than this gets a filter above the list
+  function bookmarkBox(b) {
+    const box = h('div.ab-bm-wrap');
+    const draw = () => {
+      clear(box);
+      const list = abStore.get(b.id)?.bookmarks || [];
+      box.classList.toggle('hidden', !list.length);
+      if (!list.length) return;
+      const tracks = b.tracks || [];
+      const where = (m) => (tracks[m.track] ? tracks[m.track].start + m.offset : m.position);
+      box.append(h('h3.ab-section', tr({ de: 'Lesezeichen ({n})', en: 'Bookmarks ({n})' }, { n: list.length })),
+        h('div.ab-bms', { role: 'list', 'aria-label': tr({ de: 'Lesezeichen', en: 'Bookmarks' }) }, list.map((m) => {
+          const pos = where(m);
+          const ci = b.chapters?.length > 1 ? chapterIndex(b, pos) : -1;
+          const label = h('button.ab-bm-go', { type: 'button', title: tr({ de: 'Hier weiterhören', en: 'Listen from here' }),
+            onclick: () => { sfx('click'); if (player.current?.id === b.id) player.seek(pos, { play: true }); else playBook(b.id, { at: pos }); } },
+          h('span.ab-bm-time', clock(pos)), h('span.ab-bm-text', m.note || (ci >= 0 ? chapterName(b.chapters[ci], ci) : tr({ de: 'Lesezeichen', en: 'Bookmark' }))));
+          return h('div.ab-bm', { role: 'listitem', dataset: { id: m.id } }, label,
+            h('button.btn.small.ghost.icon.ab-bm-edit', { type: 'button', title: tr({ de: 'Notiz bearbeiten', en: 'Edit the note' }), 'aria-label': tr({ de: 'Notiz bearbeiten', en: 'Edit the note' }), onclick: () => editNote(m, label) }, '✎'),
+            h('button.btn.small.ghost.icon.ab-bm-del', { type: 'button', title: tr({ de: 'Lesezeichen löschen', en: 'Delete the bookmark' }), 'aria-label': tr({ de: 'Lesezeichen löschen', en: 'Delete the bookmark' }), onclick: () => abStore.removeBookmark(b.id, m.id) }, '✕'));
+        })));
+    };
+    const editNote = (m, label) => {
+      const input = h('input.input.ab-bm-note', { type: 'text', maxlength: '80', value: m.note || '', placeholder: tr({ de: 'Kurze Notiz', en: 'Short note' }), 'aria-label': tr({ de: 'Notiz', en: 'Note' }) });
+      let done = false;
+      const finish = (save) => { if (done) return; done = true; if (save && input.value.trim() !== (m.note || '')) abStore.setBookmarkNote(b.id, m.id, input.value.trim()); else draw(); };
+      input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); finish(true); } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false); } });
+      input.addEventListener('blur', () => finish(true));
+      label.replaceWith(input); input.focus(); input.select();
+    };
+    draw();
+    if (ui) ui.drawBookmarks = draw;
+    return box;
+  }
+  async function addBookmark() {
+    if (!player.current) { ctx.toast?.(tr({ de: 'Ein Lesezeichen setzt du, während ein Hörbuch spielt.', en: 'Set a bookmark while an audiobook plays.' })); return; }
+    const m = await player.addBookmark();
+    if (m) { sfx('click'); ctx.toast?.(tr({ de: 'Lesezeichen bei {t}', en: 'Bookmark at {t}' }, { t: clock(m.position) })); }
+  }
+
   function chapterList(b) {
     const list = h('div.ab-chapters', { role: 'list', 'aria-label': tr({ de: 'Kapitel', en: 'Chapters' }) });
     const chapters = b.chapters || [];
@@ -272,7 +315,23 @@ export async function mount(container, ctx, params = {}) {
       h('span.ab-chap-n', String(i + 1)), h('span.ab-chap-title', chapterName(c, i)), h('span.ab-chap-time', clock(startOf(c))), h('span.ab-chap-len', clock(Math.max(0, end - startOf(c))))));
     });
     if (!chapters.length) list.appendChild(h('div.ab-spinner.small'));
-    return h('div.ab-chapters-wrap', h('h3.ab-section', tr({ de: 'Kapitel', en: 'Chapters' })), list);
+    const head = h('h3.ab-section', tr({ de: 'Kapitel', en: 'Chapters' }));
+    if (chapters.length <= FILTER_FROM) return h('div.ab-chapters-wrap', head, list);
+    // a long audiobook: the filter above the list, by title or by number
+    const none = h('p.muted.ab-none.hidden', tr({ de: 'Kein Kapitel passt.', en: 'No chapter matches.' }));
+    const apply = () => {
+      const q = filter.value.trim().toLowerCase();
+      st.chapQuery = filter.value;
+      let shown = 0;
+      chapters.forEach((c, i) => {
+        const ok = !q || String(i + 1) === q || chapterName(c, i).toLowerCase().includes(q) || (/^\d+$/.test(q) && String(i + 1).startsWith(q));
+        list.children[i].classList.toggle('hidden', !ok); if (ok) shown++;
+      });
+      none.classList.toggle('hidden', shown > 0);
+    };
+    const filter = h('input.input.ab-chap-filter', { type: 'search', value: st.chapQuery, placeholder: tr({ de: 'Kapitel suchen: Titel oder Nummer', en: 'Find a chapter: title or number' }), 'aria-label': tr({ de: 'Kapitel filtern', en: 'Filter the chapters' }), oninput: apply });
+    if (st.chapQuery) apply();
+    return h('div.ab-chapters-wrap', head, filter, none, list);
   }
   /** The live parts of the player view, several times a second while it plays. */
   function syncPlayer(s, force = false) {
@@ -414,6 +473,7 @@ export async function mount(container, ctx, params = {}) {
       clearTimeout(libTimer); libTimer = setTimeout(renderLibrary, 60);
       return;
     }
+    if (reason === 'bookmarks') { if (id === st.id) ui?.drawBookmarks?.(); return; }
     if (reason === 'scan' || (reason === 'progress' && id !== st.id)) return;
     const b = abStore.get(st.id);
     if (!b && abStore.loaded && reason !== 'progress') { st.detail = null; renderBook(); return; }
@@ -458,6 +518,7 @@ export async function mount(container, ctx, params = {}) {
         items[(i + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus();
         return true;
       }
+      if (e.key === 'Escape' && e.target?.classList?.contains('ab-chap-filter') && e.target.value) { e.target.value = ''; e.target.dispatchEvent(new Event('input')); return true; }
       if (e.key === 'Escape') {
         if (menu) { closeMenu(); return true; }
         if (st.view === 'book') { show('library'); return true; }
@@ -470,6 +531,8 @@ export async function mount(container, ctx, params = {}) {
         if (player.current) { player.toggle(); return true; }
         return false;
       }
+      // B (only here: in the world it opens the basket): a bookmark where the audiobook is
+      if (e.code === 'KeyB' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) { if (!e.repeat) addBookmark(); return true; }
       if (e.key === 'ArrowLeft' && player.current) { player.skip(-15); return true; }
       if (e.key === 'ArrowRight' && player.current) { player.skip(30); return true; }
       return false;

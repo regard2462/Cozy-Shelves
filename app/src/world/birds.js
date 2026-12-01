@@ -948,7 +948,7 @@ export class Birds {
     const desired = this._w.copy(h.goal).sub(b.pos).setLength(S.cruise * rand(0.95, 1.15));
     const acc = b.acc.copy(desired).sub(b.vel).multiplyScalar(2.2);
     // the player is in the way: round him; trees and the house: away
-    if (outside) { const dx = b.pos.x - pl.x, dz = b.pos.z - pl.z, d = Math.hypot(dx, dz); if (d < 3) { acc.x += dx / d * 25; acc.z += dz / d * 25; } }
+    if (outside) { const dx = b.pos.x - pl.x, dz = b.pos.z - pl.z, d = Math.hypot(dx, dz); if (d < 3 && d > 1e-4) { acc.x += dx / d * 25; acc.z += dz / d * 25; } }
     const ahead = this._s.copy(b.vel).multiplyScalar(0.5).add(b.pos);
     if (inHouse(ahead.x, ahead.y, ahead.z, 0.6)) acc.y += 25;
     const tr = this.places.trunkAt(ahead.x, ahead.y, ahead.z, 0.4);

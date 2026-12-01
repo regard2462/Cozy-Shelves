@@ -19,6 +19,8 @@ const ABBR_END = /(?:\b\p{L}|\b(?:z\.\s?B|bzw|usw|etc|ca|vgl|Dr|Prof|Nr|Hr|Fr|Mr
 const MAX_UNREADABLE = 8;   // pages without readable text in a row that are skipped, then the reading stops
 const NOTE_MS = 1400;       // the note about such a page stays this long before the next page
 const SPEEDS = [0.8, 0.9, 1, 1.1, 1.25, 1.5];
+const SLEEP_MINUTES = [15, 30, 45, 60];   // as in the audiobook player
+const SLEEP_FADE = 12;                    // seconds of fading before the sleep timer stops the reading
 const str = (x) => (!x ? '' : typeof x === 'string' ? x : Array.isArray(x) ? x.map(str).filter(Boolean).join(', ') : typeof x === 'object' ? str(x.name ?? Object.values(x)[0]) : String(x));
 
 function* getBlocks(doc) {
@@ -117,8 +119,11 @@ export function createTTS(R) {
   let unreadable = 0;              // pages without readable text in a row
   let paraSeq = 0;                 // paragraph numbers across the pages of a reading
   let noteTimer = null;
+  // sleep timer: { mode: 'minutes', minutes, endAt } | { mode: 'chapter', toc }; fadeLevel is the volume while it fades
+  let sleep = null, sleepTimer = null, fadeTimer = null, fadeLevel = 1, sleepMenuEl = null, sleepMenuOff = null;
 
   async function getClient() {
+    if (handle.testClient) { client = handle.testClient; clientTried = false; return client; }   // test hook: a client that makes no sound
     if (clientTried) return client;
     clientTried = true;
     try { const mod = await import('./tts-client.js'); client = mod.ttsClient || mod.default || null; if (typeof client?.speak !== 'function') client = null; }
@@ -208,6 +213,7 @@ export function createTTS(R) {
   }
 
   async function speakList(list) {
+    if (!active || R.closed) return;
     sentences = list; current = -1;
     if (!list.length) { continueNext().catch(fail); return; }
     if (paused) { pendingList = list; session = null; renderBar(); return; }
@@ -215,6 +221,8 @@ export function createTTS(R) {
     const mine = { list };
     const opts = {
       lang: plan.base, langs: list.map((s) => s.lang), chess: !!R.record?.isChess,
+      // a page or section that starts while the sleep timer fades goes on at the volume reached
+      ...(fadeLevel < 1 ? { volume: fadeLevel } : {}),
       onSentence: (i) => { if (session !== mine.session) return; current = i; const s = sentences[i]; if (s) highlight(s); renderBar(); },
       onStatus: (st) => {
         if (session !== mine.session) return;
@@ -239,11 +247,15 @@ export function createTTS(R) {
     if (!active || R.closed) return;
     unhighlight();
     const v = R.view;
+    // the sleep timer "end of chapter": a section of a flowing book is a chapter
+    if (sleep?.mode === 'chapter' && !R.isFixed) return endSleep(T('Vorlesen am Kapitelende beendet', 'Reading stopped at the end of the chapter'));
     if (R.isFixed) {
       const before = R.loc?.section?.current;
       await v.next();
       if (!active || R.closed) return;
       if (R.loc?.section?.current === before) { R.toast(T('Ende des Buches', 'End of book')); return stop(); }
+      // a PDF: the chapter of the table of contents, the page when the PDF has none
+      if (sleep?.mode === 'chapter' && (sleep.toc == null || tocKey() !== sleep.toc)) return endSleep(T('Vorlesen am Kapitelende beendet', 'Reading stopped at the end of the chapter'));
       return speakPages(null);
     }
     const idx = v.renderer.getContents()[0]?.index ?? -1;
@@ -284,7 +296,7 @@ export function createTTS(R) {
   function onLoad(doc, index) {
     docIndex.set(doc, index);
     lastDoc = doc;
-    if (active && awaitingNext && !R.isFixed) { awaitingNext = false; collect(doc, null).then((r) => speakList(r.list)).catch(fail); }
+    if (active && awaitingNext && !R.isFixed) { awaitingNext = false; collect(doc, null).then((r) => { if (active && !R.closed) speakList(r.list); }).catch(fail); }
   }
 
   async function start(fromRange, doc) {
@@ -303,10 +315,11 @@ export function createTTS(R) {
       try {
         for (const d of pageDocs()) { const r = await collect(d, d === doc ? fromRange : null); if (r.junk) junk++; list = list.concat(r.list); }
       } catch (e) { return fail(e); }
-      if (!active) return;
+      if (!active || R.closed) return;
       if (!list.length) return junk ? speakPagesNote() : speakList([]);
       assignLangs(list);
       if (await askBeforeDownload(c, list)) return;
+      if (!active || R.closed) return;
       return speakList(list);
     }
     let list = [];
@@ -314,9 +327,10 @@ export function createTTS(R) {
       list = (await collect(doc, fromRange || R.loc?.range || null)).list;
       if (!list.length) list = (await collect(doc, null)).list;
     } catch (e) { return fail(e); }
-    if (!active) return;
+    if (!active || R.closed) return;
     if (list.length) assignLangs(list);
     if (await askBeforeDownload(c, list)) return;
+    if (!active || R.closed) return;
     await speakList(list);
   }
   /** The first page of a reading has no readable text: the note, then the next page (as speakPages does). */
@@ -378,7 +392,66 @@ export function createTTS(R) {
     try { session?.resume(); } catch {}
     renderBar();
   }
+  /* ---------- sleep timer ---------- */
+  const tocKey = () => { const t = R.loc?.tocItem; return t ? (t.href ?? str(t.label) ?? null) : null; };
+  /** `restore`: the voice comes back to full volume (the timer was switched off during its fade) */
+  function sleepOff(restore = true) {
+    clearTimeout(sleepTimer); clearInterval(fadeTimer); sleepTimer = fadeTimer = null;
+    const wasFading = fadeLevel < 1;
+    sleep = null; fadeLevel = 1;
+    if (wasFading && restore) try { session?.setVolume?.(1, 0.2); } catch {}
+  }
+  function endSleep(msg) { R.toast(msg); stop(); }
+  /** Minutes (15, 30, 45, 60), 'chapter' or null (off). The voice fades out over the last seconds, then it stops. */
+  function setSleep(mode) {
+    sleepOff();
+    if (mode === 'chapter') sleep = { mode, toc: tocKey() };
+    else if (mode) {
+      // test hook: handle.testTime = { minute: s, fade: s } makes a minute and the fade that long
+      const total = Number(mode) * (handle.testTime?.minute ?? 60);
+      const fade = Math.min(handle.testTime?.fade ?? SLEEP_FADE, total);
+      sleep = { mode: 'minutes', minutes: Number(mode), endAt: Date.now() + total * 1000 };
+      sleepTimer = setTimeout(() => {
+        sleepTimer = null;
+        const t0 = Date.now();
+        const step = () => {
+          const k = Math.min(1, (Date.now() - t0) / (fade * 1000));
+          fadeLevel = 1 - k;
+          try { session?.setVolume?.(fadeLevel, 0.25); } catch {}
+          if (k >= 1) endSleep(T('Einschlaf-Timer: Vorlesen beendet', 'Sleep timer: reading stopped'));
+        };
+        fadeTimer = setInterval(step, 200);
+        step();
+      }, Math.max(0, total - fade) * 1000);
+    }
+    if (active) renderBar();
+  }
+  const sleepLabel = () => (!sleep ? '' : sleep.mode === 'chapter' ? T('Kapitelende', 'chapter end') : T('{m} min', '{m} min', { m: Math.max(1, Math.ceil((sleep.endAt - Date.now()) / 60000)) }));
+  function closeSleepMenu() {
+    if (!sleepMenuEl) return false;
+    sleepMenuEl.remove(); sleepMenuEl = null;
+    document.removeEventListener('pointerdown', sleepMenuOff, true); sleepMenuOff = null;
+    return true;
+  }
+  function openSleepMenu(anchor) {
+    if (closeSleepMenu()) return;
+    const item = (label, on, fn) => h('button.rd-sleep-item', { type: 'button', role: 'menuitemradio', 'aria-checked': on ? 'true' : 'false', class: on ? 'on' : '', onclick: (e) => { e.stopPropagation(); closeSleepMenu(); fn(); } }, label);
+    const m = h('div.rd-sleep-menu', { role: 'menu' },
+      SLEEP_MINUTES.map((n) => item(T('{m} Minuten', '{m} minutes', { m: n }), sleep?.mode === 'minutes' && sleep.minutes === n, () => { setSleep(n); R.toast(T('Einschlaf-Timer: {m} Minuten', 'Sleep timer: {m} minutes', { m: n })); })),
+      item(T('Bis zum Ende des Kapitels', 'Until the end of the chapter'), sleep?.mode === 'chapter', () => { setSleep('chapter'); R.toast(T('Das Vorlesen hält am Ende des Kapitels an.', 'Reading stops at the end of the chapter.')); }),
+      item(T('Aus', 'Off'), !sleep, () => setSleep(null)));
+    const r = anchor.getBoundingClientRect();
+    m.style.left = Math.max(8, Math.min(window.innerWidth - 220, r.left)) + 'px';
+    m.style.bottom = (window.innerHeight - r.top + 8) + 'px';
+    (R.els?.root || el.parentNode || document.body).append(m);
+    sleepMenuEl = m;
+    sleepMenuOff = (e) => { if (!m.contains(e.target) && !anchor.contains(e.target)) closeSleepMenu(); };
+    document.addEventListener('pointerdown', sleepMenuOff, true);
+    (m.querySelector('.on') || m.firstChild)?.focus();
+  }
+
   function stop() {
+    sleepOff(false); closeSleepMenu();
     active = false; paused = false; awaitingNext = false; pendingList = null; endedWhilePaused = false;
     clearTimeout(noteTimer);
     try { session?.stop(); } catch {}
@@ -439,7 +512,7 @@ export function createTTS(R) {
     plan = { base: value, source: value ? 'user' : null };
     if (active && session) restartAtCurrent();
   }
-  function closeMenu() { if (!voiceMenuOpen()) return false; closeVoiceMenu(); return true; }
+  function closeMenu() { const was = closeSleepMenu(); if (!voiceMenuOpen()) return was; closeVoiceMenu(); return true; }
 
   /* ---------- bar ---------- */
   function renderBar(statusText) {
@@ -455,6 +528,7 @@ export function createTTS(R) {
       b('⏹', T('Stopp', 'Stop'), () => stop()),
       b('⏮', T('Vorheriger Satz', 'Previous sentence'), () => skip(-1)),
       b('⏭', T('Nächster Satz', 'Next sentence'), () => skip(1)),
+      h('button.rd-btn.rd-tts-sleep', { class: sleep ? 'on' : '', title: T('Einschlaf-Timer', 'Sleep timer'), 'aria-label': T('Einschlaf-Timer', 'Sleep timer'), 'aria-haspopup': 'menu', onclick: (e) => openSleepMenu(e.currentTarget) }, '☾', sleep ? ' ' + sleepLabel() : ''),
       h('select.input.rd-tts-speed', { title: T('Geschwindigkeit', 'Speed'), 'aria-label': T('Geschwindigkeit', 'Speed'), onchange: (e) => { R.api.settings.set({ tts: { speed: parseFloat(e.target.value) } }).then(keepSettings).catch(() => {}); } },
         SPEEDS.map((v) => h('option', { value: v, selected: Math.abs(v - speed) < 0.01 }, String(v).replace('.', T(',', '.')) + '×'))),
       h('button.rd-btn.rd-tts-voicebtn', { title: T('Stimme und Tempo (Umschalt+V)', 'Voice and speed (Shift+V)'), 'aria-haspopup': 'dialog', onclick: (e) => openMenu(e.currentTarget) }, voiceLabel(), h('span.rd-tts-caret', { 'aria-hidden': 'true' }, '▾')),
@@ -484,6 +558,9 @@ export function createTTS(R) {
   const handle = {
     el, onLoad, toggle, start, startFrom, stop, pause, resume, isActive, isVisible, openMenu, closeMenu,
     get active() { return active; },
+    setSleep,
+    get sleep() { return sleep ? { ...sleep, fading: fadeLevel < 1, level: fadeLevel } : null; },
+    testTime: null, testClient: null,   // hooks for build/scripts/reader-extras-check.js
     destroy() { stop(); closeMenu(); try { client?.dispose?.(); } catch {} try { if (window.__readerTts === handle) window.__readerTts = null; } catch {} },
     checkStatus: showStatusHint,
     // for the checks (build/scripts/reader-tts-check.js): what the reading consists of right now

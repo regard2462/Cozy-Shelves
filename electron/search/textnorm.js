@@ -260,7 +260,7 @@ function ftsMatch(q) {
  * Where the query matches a cleaned text: [{ a, b, item, exact }] in text order (b exclusive). Words match in any
  * form (same stem, or the prefix), phrases word for word in their folded form; stop words alone are not marked.
  */
-function findMatches(text, q) {
+function findMatches(text, q, { merge = true } = {}) {
   if (!q || !q.items.length) return [];
   const toks = words(text);
   const cache = new Map();
@@ -285,6 +285,7 @@ function findMatches(text, q) {
     }
   });
   out.sort((x, y) => x.a - y.a || y.b - x.b);
+  if (!merge) return out;
   // overlapping marks (a word inside a phrase) become one
   const merged = [];
   for (const m of out) {
@@ -321,7 +322,7 @@ function hasPhrases(text, q) {
   if (!q._phraseRx) q._phraseRx = phrases.map((it) => new RegExp('(?:^|[^a-z0-9])' + it.tokens.map((t) => escapeRx(t.f)).join('[^a-z0-9]+') + '(?![a-z0-9])'));
   const folded = foldText(text);
   if (!q._phraseRx.every((rx) => rx.test(folded))) return false;
-  const marks = findMatches(text, { items: phrases });
+  const marks = findMatches(text, { items: phrases }, { merge: false });
   const found = new Set(marks.map((m) => m.item));
   return phrases.every((_, i) => found.has(i));
 }

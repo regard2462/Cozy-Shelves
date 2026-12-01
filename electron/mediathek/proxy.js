@@ -18,6 +18,7 @@ const fs = require('fs');
 const path = require('path');
 const playlist = require('./playlist');
 const errors = require('./errors');
+const { withDeadline } = require('../net-util');
 
 const UA = 'CozyShelves/0.3 (Mediathek)';
 const CONNECT_TIMEOUT = 20000;
@@ -63,15 +64,13 @@ const isPlaylistUrl = (url) => { try { return /\.m3u8?$/i.test(new URL(url).path
  */
 function fetchPlaylistWith(fetch) {
   return async (url, { headers = {}, timeout = CONNECT_TIMEOUT } = {}) => {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(new Error('timeout')), timeout);
-    try {
-      const res = await fetch(url, { headers, redirect: 'follow', signal: ctrl.signal });
+    return withDeadline(timeout, async (signal) => {
+      const res = await fetch(url, { headers, redirect: 'follow', signal });
       const finalUrl = res.url || url;
       if (/geoprotection/i.test(finalUrl)) { try { await res.body?.cancel(); } catch {} return { status: 451, url: finalUrl, text: '', geo: true }; }
       if (!res.ok) { try { await res.body?.cancel(); } catch {} return { status: res.status, url: finalUrl, text: '' }; }
       return { status: res.status, url: finalUrl, text: await readText(res, PLAYLIST_LIMIT) };
-    } finally { clearTimeout(timer); }
+    });
   };
 }
 

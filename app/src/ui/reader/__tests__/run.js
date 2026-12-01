@@ -229,6 +229,24 @@ const norm = (s) => String(s || '').replace(/[’']/g, "'").replace(/\s+/g, ' ')
     }
   });
 
+  await test('highlights export as Markdown: quote, note, chapter and page, in the order given', async () => {
+    const N = await importApp('app/src/ui/reader/annotations.js');
+    const T = (de, en, v) => String(en).replace(/\{(\w+)\}/g, (_, k) => v[k]);
+    const md = N.annotationsToMarkdown([
+      { text: 'Erste\nZeile', note: 'Meine Notiz', label: 'Kapitel 2', page: 11 },
+      { text: 'Zweite', note: '', label: '' },
+    ], { title: 'Ein  Buch', author: 'A. Autor', T });
+    assert.strictEqual(md, '# Ein Buch\n\n*A. Autor*\n\n> Erste\n> Zeile\n\n**Note:** Meine Notiz\n\n*Kapitel 2, Page 12*\n\n> Zweite\n');
+  });
+  await test('hits of the reader search are marked as a folded substring, accents and case ignored', async () => {
+    const H = await importApp('app/src/ui/reader/hit-literal.js');
+    const text = 'Die Strategie der Ärzte, ärzte und STRATEGIEN.';
+    const m = H.literalMatches(text, 'rat');
+    assert.deepStrictEqual(m.map((x) => text.slice(x.a, x.b)), ['rat', 'RAT']);
+    assert.deepStrictEqual(H.literalMatches(text, 'arzte').map((x) => text.slice(x.a, x.b)), ['Ärzte', 'ärzte']);
+    assert.deepStrictEqual(H.literalMatches(text, ''), []);
+  });
+
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });

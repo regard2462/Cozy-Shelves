@@ -90,16 +90,19 @@ function createPlayer() {
   const saveSoon = () => { clearTimeout(saveTimer); saveTimer = setTimeout(() => save(), 900); };
 
   // ---- loading tracks ------------------------------------------------------------------------------------------
+  let readyListener = null, openSeq = 0, artSeq = 0;
+  const clearReady = () => { if (readyListener) { audio.removeEventListener('loadedmetadata', readyListener); readyListener = null; } };
   /** Put track i into the element at `offset` seconds; plays when `play`. */
   function load(i, offset, play) {
     const t = tracks()[i]; if (!t) return;
+    clearReady();
     const seq = ++loadSeq;
     track = i; pendingSeek = offset > 0.05 ? offset : null; wantPlay = play;
     error = null; buffering = true;
     audio.src = t.url;
     audio.defaultPlaybackRate = player.rate; audio.playbackRate = player.rate;
     const ready = () => {
-      audio.removeEventListener('loadedmetadata', ready);
+      clearReady();
       if (seq !== loadSeq) return;
       // the real length of the track: an MP3 without a frame count is only estimated while scanning
       const real = audio.duration;
@@ -108,6 +111,7 @@ function createPlayer() {
       if (wantPlay) audio.play().catch(playFailed); else buffering = false;
       emit();
     };
+    readyListener = ready;
     audio.addEventListener('loadedmetadata', ready);
     emit();
   }
@@ -126,13 +130,14 @@ function createPlayer() {
 
   /** The overlay of the system takes pictures only from http, https, data and blob addresses: the cover as a blob. */
   function setArtwork(rec) {
+    const myArt = ++artSeq;
     if (artwork.startsWith('blob:')) URL.revokeObjectURL(artwork);
     artwork = '';
     if (!rec) return;
     const id = rec.id;
     if (!rec.cover?.thumb) { artwork = coverUrl(rec, 'thumb'); return; }
     fetch(rec.cover.thumb).then((r) => (r.ok ? r.blob() : null)).then((b) => {
-      if (!b || book?.id !== id) return;
+      if (!b || myArt !== artSeq || book?.id !== id) return;
       artwork = URL.createObjectURL(b); emit();
     }).catch(() => {});
   }
@@ -218,6 +223,7 @@ function createPlayer() {
     async open(idOrBook, { at = null, chapter = null, play = true } = {}) {
       const id = typeof idOrBook === 'string' ? idOrBook : idOrBook?.id;
       if (!id) return false;
+      const myOpen = ++openSeq;
       if (book && book.id === id) {
         if (chapter != null) player.seekChapter(chapter, { play });
         else if (at != null) player.seek(at);
@@ -225,6 +231,7 @@ function createPlayer() {
         return true;
       }
       const rec = await abStore.book(id);
+      if (myOpen !== openSeq) return false;
       if (!rec || !rec.tracks?.length) { error = 'missing'; emit(); return false; }
       if (book) { save(); if (!audio.paused) { quietPauses++; audio.pause(); } }
       sleepOff();
@@ -264,6 +271,8 @@ function createPlayer() {
     toggle() { if (!book) return; if (audio.paused || finished) player.resume(); else audio.pause(); },
     /** Stop and unload (the position is saved). */
     stop() {
+      openSeq++;
+      clearReady();
       if (!book) return;
       const id = book.id;
       save();
@@ -311,6 +320,14 @@ function createPlayer() {
       sleepLast = performance.now();
       sleepTimer = setInterval(sleepTick, 200);
       emit();
+    },
+    /** A bookmark at the current place of the loaded audiobook (null without one). */
+    async addBookmark(note = '') {
+      if (!book) return null;
+      const t = tracks()[track];
+      const offset = +(audio.currentTime || 0).toFixed(2);
+      const r = await abStore.addBookmark(book.id, { track, offset, position: +((t?.start || 0) + offset).toFixed(2), note });
+      return r?.added || null;
     },
     chapterStart,
     chapterAt: (sec) => chapterAt(sec),

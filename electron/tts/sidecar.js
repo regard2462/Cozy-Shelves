@@ -256,10 +256,13 @@ async function german(text, opts = {}) {
   }
   const body = {
     text: clean,
-    voice_prompt: opts.prompt && fs.existsSync(opts.prompt) ? opts.prompt : resolvePrompt(opts.voice),
+    // 'builtin' ("Eingebaute Stimme (ohne Referenz)") and 'none' read without the reference the renderer sends along
+    voice_prompt: opts.voice === 'builtin' || opts.voice === 'none' ? null : (opts.prompt && fs.existsSync(opts.prompt) ? opts.prompt : resolvePrompt(opts.voice)),
     exaggeration: typeof opts.exaggeration === 'number' ? opts.exaggeration : undefined,
     cfg_weight: typeof opts.cfg_weight === 'number' ? opts.cfg_weight : undefined,
     temperature: typeof opts.temperature === 'number' ? opts.temperature : undefined,
+    // the built-in voice was asked for explicitly: the server must not fall back to voices/default_de.wav
+    use_default_prompt: opts.voice === 'builtin' || opts.voice === 'none' ? false : undefined,
     // NOTE: Chatterbox has no speed parameter – the client applies playbackRate for this engine
     // (see NATIVE_SPEED in app/src/ui/reader/tts-client.js). Sending `speed` here was a no-op.
   };
