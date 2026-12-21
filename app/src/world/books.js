@@ -17,7 +17,7 @@ import { spineWidth, bookHeight } from './layout.js';
 import { hashStr, seeded, clamp } from './geo.js';
 import { M } from './materials.js';
 import { withShelfGlow } from './shelf-light.js';
-import { CELL_W, CELL_H, bindingColor, hasCoverImage, spineCell, spineCanvas, spineDrawingKey, reserveSpines, drawTypoCover, fontsLoaded, whenFontsLoaded } from './book-art.js';
+import { CELL_W, CELL_H, bindingColor, hasCoverImage, spineCell, spineCanvas, spineReady, drawPlainSpine, spineDrawingKey, reserveSpines, drawTypoCover, fontsLoaded, whenFontsLoaded } from './book-art.js';
 import { typoCoverUrl } from '../core/cover-art.js';
 import { SideCovers, SIDE_UNIFORMS, SIDE_CELL, SIDE_COLS, SIDE_FADE, sideCrop } from './side-covers.js';
 
@@ -100,12 +100,20 @@ function makeSpineMaterial(atlasTexture) {
   return mat;
 }
 
-/** Copies the (cached) spine drawings of `chunk` ({ book, w }) into the atlas cells of `tex`. */
-function paintAtlas(tex, chunk) {
+const AT_ONCE = 300;                             // this many new spines are drawn in one go, more over the next frames
+const SPINE_MS = 5;                              // … this long per frame
+
+/** Draws one spine into its atlas cell (cell i of the atlas, on a canvas that starts at row `row0`). */
+function paintCell(ctx, e, i, row0 = 0) {
+  const cell = spineCell(e.book, e.w, bookHeight(e.book));
+  ctx.drawImage(cell.canvas, cell.x, cell.y, CELL_W, CELL_H, (i % COLS) * CELL_W, (Math.floor(i / COLS) - row0) * CELL_H, CELL_W, CELL_H);
+}
+/** Copies the (cached) spine drawings of `chunk` ({ book, w }) into the atlas cells of `tex`; with `plain` only the bindings. */
+function paintAtlas(tex, chunk, plain = false) {
   const canvas = tex.image, ctx = canvas.getContext('2d');
   chunk.forEach((e, i) => {
-    const cell = spineCell(e.book, e.w, bookHeight(e.book));
-    ctx.drawImage(cell.canvas, cell.x, cell.y, CELL_W, CELL_H, (i % COLS) * CELL_W, Math.floor(i / COLS) * CELL_H, CELL_W, CELL_H);
+    if (plain) drawPlainSpine(ctx, e.book, (i % COLS) * CELL_W, Math.floor(i / COLS) * CELL_H);
+    else paintCell(ctx, e, i);
   });
   // unused cells get a neutral tone, so the far mip levels do not darken the last spines
   const n = chunk.length, rows = Math.ceil(n / COLS);
@@ -343,6 +351,7 @@ class HoverSlot {
 
 // scratch objects (no allocations per frame or per ray)
 const _m = new THREE.Matrix4(), _mi = new THREE.Matrix4(), _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _q = new THREE.Quaternion(), _ray = new THREE.Ray(), _box = new THREE.Box3();
+const _at = new THREE.Vector2();
 const _X = new THREE.Vector3(), _Y = new THREE.Vector3(), _Z = new THREE.Vector3(), _col = new THREE.Color();
 const smooth = (x) => x * x * (3 - 2 * x);
 
@@ -377,6 +386,7 @@ export class BookShelves {
     this.geometry = makeBookGeometry();
     this.meshes = [];
     this.retired = [];               // meshes of the last build, disposed once the new one compiled (disposeRetired)
+    this.paintQ = [];                // rows of spines to draw over the next frames (#paintRows)
     this.atlas = null;               // the spine atlases of the books on the shelves (#atlasFor), kept while they fit
     this.retiredAtlases = [];        // atlas textures replaced by new ones, disposed with the retired meshes
     this.entries = new Map();
@@ -506,12 +516,18 @@ export class BookShelves {
     const old = this.atlas;
     if (old && old.key === key) return old;
     const textures = [], cellOf = new Map();
+    // a hall of two thousand books: the shelves stand at once in their bindings, the titles follow row by row
+    // (#paintRows). Drawn in one go they held the picture for seconds.
+    const fresh = list.reduce((n, e) => n + (spineReady(e.book, e.w, bookHeight(e.book)) ? 0 : 1), 0);
+    const later = fresh > AT_ONCE && !!covers.renderer;
+    this.paintQ.length = 0;
     for (let a = 0; a * PER_ATLAS < list.length; a++) {
       const chunk = list.slice(a * PER_ATLAS, (a + 1) * PER_ATLAS);
       const atlasH = Math.max(1, Math.ceil(chunk.length / COLS)) * CELL_H;   // only the rows we fill (WebGL 2 mipmaps any size)
       const canvas = document.createElement('canvas'); canvas.width = ATLAS; canvas.height = atlasH;
       const tex = new THREE.CanvasTexture(canvas); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8; tex.generateMipmaps = true; tex.minFilter = THREE.LinearMipmapLinearFilter; tex.flipY = true;
-      paintAtlas(tex, chunk);
+      paintAtlas(tex, chunk, later);
+      if (later) this.#queueRows(tex, chunk);
       chunk.forEach((e, i) => cellOf.set(e.book.id, { a, i }));
       textures.push({ tex, atlasH, chunk });
     }
@@ -522,12 +538,38 @@ export class BookShelves {
     if (!fontsLoaded()) {
       whenFontsLoaded().then(() => {
         if (this.atlas !== atlas) return;
-        for (const t of atlas.textures) paintAtlas(t.tex, t.chunk);
+        this.paintQ.length = 0;
+        for (const t of atlas.textures) { if (list.length > AT_ONCE && covers.renderer) this.#queueRows(t.tex, t.chunk); else paintAtlas(t.tex, t.chunk); }
         atlas.key = atlasKey(list);
       });
     }
     return atlas;
   }
+
+  #queueRows(tex, chunk) {
+    for (let i = 0; i < chunk.length; i += COLS) this.paintQ.push({ tex, chunk, from: i, at: i, to: Math.min(chunk.length, i + COLS), last: i + COLS >= chunk.length });
+  }
+  /** The titles of a large hall: a few milliseconds of drawing per frame, a finished row goes onto the card on its own. */
+  #paintRows(dt) {
+    const ms = Math.max(SPINE_MS, Math.min(120, dt * 300));   // a slow computer: three tenths of its long frames
+    const job = this.paintQ[0], renderer = covers.renderer;
+    if (!this.rowTex) {
+      const canvas = document.createElement('canvas'); canvas.width = ATLAS; canvas.height = CELL_H;
+      this.rowTex = new THREE.CanvasTexture(canvas); this.rowTex.generateMipmaps = false; this.rowTex.colorSpace = THREE.SRGBColorSpace; this.rowTex.flipY = true;
+    }
+    const ctx = this.rowTex.image.getContext('2d'), row = job.from / COLS, t = performance.now();
+    if (job.at === job.from) { ctx.fillStyle = '#8c8578'; ctx.fillRect(0, 0, ATLAS, CELL_H); }
+    while (job.at < job.to && performance.now() - t < ms) { paintCell(ctx, job.chunk[job.at], job.at, row); job.at++; }
+    if (job.at < job.to) return;
+    this.paintQ.shift();
+    // the atlas canvas as well: after a lost graphics context three.js uploads it again as a whole
+    job.tex.image.getContext('2d').drawImage(this.rowTex.image, 0, row * CELL_H);
+    job.tex.generateMipmaps = job.last;   // the small levels once, after the last row
+    renderer.copyTextureToTexture(this.rowTex, job.tex, null, _at.set(0, job.tex.image.height - (row + 1) * CELL_H));
+    job.tex.generateMipmaps = true;
+  }
+  /** Titles still to be drawn (for the checks). */
+  get painting() { return this.paintQ.length; }
 
   /** Face-out copies lying on the sloped display board of every bookcase (furniture.js DISPLAY): front cover
    *  up, the lower edge resting on the board's lip. (They used to lean against a thin rail in mid-air.) */
@@ -885,6 +927,7 @@ export class BookShelves {
 
   update(dt, camera) {
     covers.pump(2);
+    if (this.paintQ.length) this.#paintRows(dt);
     this.sides.update(dt, camera);
     if (this.warmFrames > 0 && camera) {
       this.warmFrames--;

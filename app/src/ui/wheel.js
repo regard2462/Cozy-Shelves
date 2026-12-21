@@ -69,11 +69,11 @@ export class CategoryWheel {
    * (world/halls.js), and with hundreds of departments the wheel shows the cases of this hall and the other halls.
    */
   #depItems(deps) {
-    const L = this.ctx.world?.layout, all = deps.map((d) => ({ kind: 'dep', name: d.name, count: d.count, label: d.name }));
+    const L = this.ctx.world?.engine?.()?.layout, all = deps.map((d) => ({ kind: 'dep', name: d.name, count: d.count, label: d.name }));
     if (!L || deps.length <= MANY_DEPARTMENTS) return all;
     const count = new Map(L.bookcases.map((b) => [b.id, b.rows.reduce((a, r) => a + r.items.length, 0)]));
-    const here = (L.departmentRuns || []).map((r) => ({ kind: 'dep', name: r.name, count: r.cases.reduce((a, id) => a + (count.get(id) || 0), 0), label: tr({ de: r.name, en: r.nameEn }) }));
-    const halls = (L.halls || []).filter((x, i) => i !== L.hall).map((x) => ({ kind: 'dep', name: x.id, count: x.count, label: tr({ de: 'Saal {n}: {t}', en: 'Hall {n}: {t}' }, { n: x.n, t: tr(x.name) }) }));
+    const here = (L.departmentRuns || []).map((r) => ({ kind: 'dep', name: r.name, count: r.cases.reduce((a, id) => a + (count.get(id) || 0), 0), label: tr({ de: r.name, en: r.nameEn }).replace(/ … .*/, ' …'), full: tr({ de: r.name, en: r.nameEn }) }));
+    const halls = (L.halls || []).filter((x, i) => i !== L.hall).map((x) => ({ kind: 'dep', name: x.id, count: x.count, label: tr({ de: 'Saal {n}', en: 'Hall {n}' }, { n: x.n }), full: tr({ de: 'Saal {n}: {t}', en: 'Hall {n}: {t}' }, { n: x.n, t: tr(x.name) }) }));
     // more of both than a wheel can show: the halls stay (the way out of this one), the shared cases are thinned out
     const room = Math.max(8, 30 - halls.length), step = Math.ceil(here.length / room);
     return [...here.filter((x, i) => i % step === 0), ...halls];
@@ -296,7 +296,7 @@ export class CategoryWheel {
         : tr({ de: n === 1 ? '1 Abteilung' : '{n} Abteilungen', en: n === 1 ? '1 department' : '{n} departments' }, { n });
       return;
     }
-    title.textContent = it.label;
+    title.textContent = it.full || it.label;
     count.textContent = it.kind === 'place' ? it.group
       : it.kind === 'recent' || (it.kind === 'finished' && !it.count) ? t('wheel.recent')
       : it.kind === 'finished' && it.count === 1 ? tr({ de: '1 Buch', en: '1 book' }) : t('wheel.books', { n: it.count });

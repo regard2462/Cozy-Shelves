@@ -449,6 +449,10 @@ export function spineCell(book, w, h) {
   while (spineCache.size > spineCacheMax) { const [id, old] = spineCache.entries().next().value; spineCache.delete(id); freeSlots.push(old.slot); }
   return { canvas: sheets[Math.floor(e.slot / SHEET_CELLS)].canvas, x: (e.slot % SHEET_CELLS) * CELL_W, y: 0 };
 }
+/** Is this spine drawn already (then spineCell only copies)? */
+export const spineReady = (book, w, h) => spineCache.get(book.id)?.key === spineKey(book, w, h);
+/** The plain binding of a book in a cell at x, y: what a shelf shows in the moment before its titles are drawn. */
+export function drawPlainSpine(g, book, x, y) { g.fillStyle = rgb(bindingColor(book)); g.fillRect(x, y, CELL_W, CELL_H); }
 /** The spine drawing as a canvas of its own (for a stand-alone book mesh). */
 export function spineCanvas(book, w, h) {
   const cell = spineCell(book, w, h);

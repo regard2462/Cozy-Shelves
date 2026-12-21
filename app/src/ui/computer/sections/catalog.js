@@ -135,7 +135,7 @@ export async function mount(root, s, params = {}) {
     if (st.status === 'borrowed') r = r.filter((x) => inBasket(x.book));
     else if (st.status !== 'all') r = r.filter((x) => statusOf(x.book) === st.status);
     // one collator for the whole sort: localeCompare looks its language up again for each of 100,000 comparisons
-    const order = new Intl.Collator(lang()), shelves = new Intl.Collator(undefined, { numeric: true });
+    const order = new Intl.Collator(lang(), { numeric: true }), shelves = new Intl.Collator(undefined, { numeric: true });
     const by = (k) => (a, b) => order.compare(a[k] || '', b[k] || '');
     const title = by('title'), author = by('author'), dept = by('department');
     const cmp = {

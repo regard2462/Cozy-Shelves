@@ -1404,7 +1404,7 @@ export class World {
       entrance: tr({ de: 'Eingang', en: 'Entrance' }),
       runs: (this.layout.departmentRuns || []).map((r) => r.parts.map((pt) => { const a = pt.slots[0], b = pt.slots[pt.slots.length - 1]; return [a.x, a.z, a.rot, b.x, b.z]; })),
       // the runs' numbers in the list (one department in the room keeps its number there)
-      nums: (this.layout.departmentRuns || []).map((r, i) => dir.entries.find((e) => e.id === r.id)?.n ?? i + 1),
+      nums: (this.layout.departmentRuns || []).map((r, i) => dir.entries.find((e) => e.id === r.id)?.n ?? (dir.hall ? '' : i + 1)),
       recentAt: rc ? [rc.x, rc.z] : null,
     };
     const rd = this.layout.bookcases.find((b) => b.read);   // the case "Gelesen" on the other side of the passage

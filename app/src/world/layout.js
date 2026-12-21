@@ -63,12 +63,13 @@ export function arrangeFor(departments, booksById, shelves) {
 }
 export { shelfOptions };
 
-/** The directory of a library in halls: the departments of this hall, then the other halls (as many as there is room for). */
+/** The directory of a library in halls: the departments of this hall, then the other halls. */
 function hallEntries(L) {
   const here = L.departmentRuns.map((r, i) => ({ n: i + 1, id: r.id, name: { de: r.name, en: r.nameEn }, walls: r.walls }));
-  const others = L.halls.filter((h, i) => i !== L.hall).slice(0, Math.max(3, 26 - here.length))
-    .map((h) => ({ n: `${h.n}.`, id: h.id, name: { de: `Saal ${h.n}: ${h.name.de}`, en: `Hall ${h.n}: ${h.name.en}` }, walls: [] }));
-  return [...here, ...others];
+  const line = (h) => ({ n: `${h.n}.`, id: h.id, name: { de: `Saal ${h.n}: ${h.name.de}`, en: `Hall ${h.n}: ${h.name.en}` }, walls: [] });
+  // dozens of shared cases would be too small to read: then only the halls are listed (the signs above the cases say the rest)
+  if (here.length > 16) return L.halls.slice(0, 24).map(line);
+  return [...here, ...L.halls.filter((h, i) => i !== L.hall).slice(0, 24 - here.length).map(line)];
 }
 
 // ---------------------------------------------------------------- wall helpers ----------------------
