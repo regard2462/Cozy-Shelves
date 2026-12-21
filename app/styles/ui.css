@@ -385,6 +385,10 @@ select.input option { color: var(--text); background: var(--card); }
 .tts-btn-spin { width: 12px; height: 12px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; display: inline-block; animation: tts-spin .8s linear infinite; flex: none; }
 @keyframes tts-spin { to { transform: rotate(360deg); } }
 
+/* a weak graphics chip (main.js): the browser blurs what lies behind a layer again with every frame of the world */
+html.plain-gfx:root { --scrim-blur: none; }
+html.plain-gfx .panel-layer.clear, html.plain-gfx .panel-layer.menu-layer, html.plain-gfx #wheel { backdrop-filter: none; -webkit-backdrop-filter: none; }
+
 /* the password of the self-hosted server (web/server.js) */
 .server-login { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; background: var(--bg, #e3dccf); }
 .server-login .panel { width: min(340px, 90vw); padding: 28px; display: grid; gap: 14px; opacity: 1; transform: none; }

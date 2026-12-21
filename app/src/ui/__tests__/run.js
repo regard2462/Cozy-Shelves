@@ -86,6 +86,77 @@ globalThis.document = globalThis.document || { documentElement: {} };
     assert.strictEqual(new Set(F.order(one.hits, 'chance', 5)).size, one.hits.length);
   });
 
+  console.log('the quality "Automatisch" (core/graphics-auto.js)');
+  const G = await importApp('app/src/core/graphics-auto.js');
+  await test('the first guess by the name of the chip', () => {
+    const is = (g, t, c) => assert.strictEqual(G.guessTier(g, c), t, g);
+    is('ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 Direct3D11)', 'high'); is('ANGLE (Intel, Intel(R) UHD Graphics 620)', 'low'); is('Apple M2', 'medium'); is('Apple M3 Pro', 'high');
+    is('ANGLE (AMD, AMD Radeon RX 6600)', 'high'); is('Google SwiftShader', 'low'); is('', 'medium'); is('Something New 9000', 'medium');
+  });
+  await test('slow frames: fewer pixels first, then a preset lower, never below the last one', () => {
+    let a = { tier: 'high', scale: 1 };
+    const slow = { median: 26, work: 5, n: 100, cap: 60 }, seen = [];
+    for (let i = 0; i < 20; i++) { const n = G.nextAuto(a, slow); if (!n) break; a = n; seen.push(`${a.tier} ${a.scale}`); }
+    assert.deepStrictEqual(seen, ['high 0.85', 'high 0.7', 'high 0.6', 'medium 1', 'medium 0.85', 'medium 0.7', 'medium 0.6', 'low 1', 'low 0.85', 'low 0.7', 'low 0.6']);
+    assert.strictEqual(G.nextAuto({ tier: 'high', scale: 1 }, { median: 17, work: 5, n: 100, cap: 60 }), null, 'fast enough');
+    assert.strictEqual(G.nextAuto({ tier: 'high', scale: 1 }, { median: 34, work: 5, n: 100, cap: 30 }), null, 'a cap of 30 is no slowness');
+    assert.strictEqual(G.nextAuto({ tier: 'high', scale: 1 }, { ...slow, n: 10 }), null, 'too little to say');
+    assert.strictEqual(G.nextAuto({ tier: 'high', scale: 1 }, { median: 26, work: 24, n: 100, cap: 60 }).tier, 'medium', 'the processor is the brake');
+  });
+  await test('better only at a start, after three easy sessions, and not to a preset that failed', () => {
+    assert.strictEqual(G.startAuto({ tier: 'medium', scale: 0.7, gpu: 'x', wins: 3 }, 'x').scale, 0.85);
+    assert.strictEqual(G.startAuto({ tier: 'medium', scale: 1, gpu: 'x', wins: 3 }, 'x').tier, 'high');
+    assert.strictEqual(G.startAuto({ tier: 'medium', scale: 1, gpu: 'x', wins: 3, failed: ['high'] }, 'x').tier, 'medium');
+    assert.strictEqual(G.startAuto({ tier: 'low', scale: 0.6, gpu: 'x', wins: 0 }, 'NVIDIA RTX 4070').tier, 'high', 'another chip');
+    const fixed = { graphics: { quality: 'low' } }; assert.strictEqual(G.effectiveSettings(fixed), fixed);
+    assert.strictEqual(G.effectiveSettings({ graphics: { quality: 'auto', auto: { tier: 'low', scale: 0.7 }, resolutionScale: 1 } }).graphics.quality, 'low');
+  });
+
+  console.log('posters on the walls (core/poster-math.js)');
+  const M = await importApp('app/src/core/poster-math.js');
+  const poster = (id, u, more = {}) => ({ id, img: 'i', wall: 'w', u, y: 2, w: 1, ratio: 1, rot: 0, ...more });
+  await test('turning and overlapping, also at 45 degrees', () => {
+    assert.strictEqual(M.turn(270), -90); assert.strictEqual(M.nextEighth(10), 45); assert.strictEqual(M.nextEighth(45), 90); assert.strictEqual(M.nextEighth(45, -1), 0);
+    assert(M.overlap(poster('a', 1), poster('b', 1.9))); assert(!M.overlap(poster('a', 1), poster('b', 2.1)));
+    // a square on its corner reaches further to the side, but not into the corner of its neighbour
+    assert(M.overlap(poster('a', 1, { rot: 45 }), poster('b', 2.1))); assert(!M.overlap(poster('a', 1, { rot: 45 }), poster('b', 1.95, { y: 2.95 })));
+    assert(!M.overlap(poster('a', 1), poster('b', 1, { wall: 'other' })));
+  });
+  await test('above and below: one step passes the next sheet that touches', () => {
+    const list = [poster('a', 1), poster('far', 9), poster('b', 1.5), poster('c', 1.2)], ids = (l) => l.map((p) => p.id).join(' ');
+    assert.strictEqual(ids(M.restack(list, 'a', 1)), 'far b a c'); assert.strictEqual(ids(M.restack(list, 'a', Infinity)), 'far b c a'); assert.strictEqual(ids(M.restack(list, 'c', -1)), 'a far c b');
+    assert.strictEqual(M.restack(list, 'far', 1), list); assert.deepStrictEqual(M.canRestack(list, 'a'), { up: true, down: false });
+    assert.deepStrictEqual([...M.layersOf(list).values()], [0, 0, 1, 2]);
+  });
+  await test('what the settings hold is checked', () => {
+    assert.deepStrictEqual(M.cleanPosters('x'), []);
+    assert.strictEqual(M.cleanPosters([poster('a', 1), poster('a', 2), poster('b', NaN), null, poster('c', 1, { w: 99, rot: 725 })]).map((p) => `${p.id} ${p.w} ${p.rot}`).join(), 'a 1 0,c 4 5');
+  });
+
+  console.log('a library larger than the room (world/halls.js)');
+  const H = await importApp('app/src/world/halls.js');
+  await test('every book stands in exactly one hall, small departments share a case', () => {
+    const PER = 6, CAP = 16;
+    for (const [n, per] of [[3, 3000], [40, 250], [900, 11]]) {
+      const deps = Array.from({ length: n }, (_, d) => ({ id: 'd' + d, name: 'Abt ' + d, nameEn: 'Dep ' + d, count: per, shelves: [{ name: 'S', bookIds: Array.from({ length: per }, (_, i) => `${d}-${i}`) }] }));
+      const rows = (d) => d.shelves.flatMap((s) => { const out = []; for (let i = 0; i < s.bookIds.length; i += 30) out.push({ shelf: s.name, first: !i, ids: s.bookIds.slice(i, i + 30) }); return out; });
+      const merged = H.mergeSmall(deps, (d) => rows(d).length, PER);
+      const plans = H.splitLarge(merged.map((dep) => { const r = rows(dep); return { dep, rows: r, cases: Math.ceil(r.length / PER) }; }), CAP, PER);
+      const halls = H.describe(H.divide(plans, CAP)), all = halls.flatMap((h) => h.ids());
+      assert.strictEqual(all.length, n * per); assert.strictEqual(new Set(all).size, n * per);
+      assert(H.divide(plans, CAP).every((h) => h.reduce((a, p) => a + p.cases, 0) <= CAP));
+      const last = 'Abt ' + (n - 1), at = H.hallOf(halls, last);
+      assert(halls[at].ids().some((id) => id.startsWith(`${n - 1}-`)), 'the way to a department');
+    }
+  });
+
+  console.log('DjVu (vendor-src/foliate-js/djvu.js)');
+  const D = await importApp('vendor-src/foliate-js/djvu.js');
+  await test('words become lines, columns stay apart', () => {
+    const w = (t, x, y) => ({ t, x, y, w: t.length * 10, h: 12 });
+    assert.deepStrictEqual(D.linesOf([w('Der', 0, 0), w('Turm', 40, 1), w('rechts', 300, 0), w('steht', 0, 20), { t: ' ', x: 0, y: 40, w: 5, h: 5 }]).map((l) => l.t), ['Der Turm', 'rechts', 'steht']);
+  });
+
   console.log('the German texts of the interface');
   await test('no dash as punctuation in a German text of the panels', () => {
     const dirs = [path.join(ROOT, 'app', 'src', 'ui'), path.join(ROOT, 'app', 'src', 'i18n'), path.join(ROOT, 'app', 'src', 'input')];

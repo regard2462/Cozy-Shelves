@@ -285,6 +285,8 @@ function restartWindow(more = {}) {
 // Another look (settings.graphics.style) changes every shader and most textures (world/styles.js): the window is built
 // again, which takes as long as a start, and the settings open where the look was chosen.
 let drawnStyle = null, restarting = false;
+/** The veils in front of the world without their blur where the graphics chip has enough to do (styles/ui.css). */
+function plainGraphics(s) { document.documentElement.classList.toggle('plain-gfx', ['low', 'mobile'].includes(effectiveSettings(s).graphics?.quality)); }
 function followStyle(s) {
   if (!drawnStyle || restarting || styleOf(s) === drawnStyle) return;
   restarting = true;
@@ -710,6 +712,7 @@ function onSettingsChanged(s) {
   applyTheme(themeOf(s));
   i18n.setLanguage(s.language || 'de');
   world.applySettings(effectiveSettings(s));
+  plainGraphics(s);
   followStyle(s);
   audio.setVolumes?.({ music: s.audio?.music, ambient: s.audio?.ambient, sfx: s.audio?.sfx });
   if (s.paintings?.mode !== lastPaintingsMode) { lastPaintingsMode = s.paintings?.mode; loadPaintings(s, api).then((list) => world.actions.setPaintings(list, s.paintings?.mode || 'impressionist')); }

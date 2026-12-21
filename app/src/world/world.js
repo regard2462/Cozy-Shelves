@@ -375,7 +375,7 @@ export class World {
     this.renderer.shadowMap.enabled = true; this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.scene = new THREE.Scene(); this.scene.background = null;
     this.camera = new THREE.PerspectiveCamera(72, 1, 0.1, 300);
-    this.clock = new THREE.Clock();
+    this.lastTick = performance.now();
     this.static = new THREE.Group(); this.scene.add(this.static);
     this.retired = [];   // parts taken out by a rebuild, disposed after it compiled (#disposeRetired)
     this.dynamic = new THREE.Group(); this.scene.add(this.dynamic);
@@ -1561,7 +1561,7 @@ export class World {
   // ------------------------------------------------------------------ loop ----
   start() {
     if (this.running) return;
-    this.running = true; this.clock.start(); this.noteInput();
+    this.running = true; this.lastTick = performance.now(); this.noteInput();
     let last = 0;
     const loop = (t) => {
       if (!this.running) return;
@@ -1612,10 +1612,11 @@ export class World {
   /** Forgets the measured frames (after a change of the resolution). */
   resetFrameStats() { this.frameTimes = null; }
   /** null (normal), 'dim' (a panel lies over the world) or 'paused' (a full-screen panel hides it). */
-  setBackground(mode) { this.background = mode || null; if (!mode) this.clock.getDelta(); }
+  setBackground(mode) { this.background = mode || null; if (!mode) this.lastTick = performance.now(); }
   stop() { this.running = false; }
   frame() {
-    const dt = Math.min(this.clock.getDelta(), 0.1);
+    const tick = performance.now(), dt = Math.min((tick - this.lastTick) / 1000, 0.1);
+    this.lastTick = tick;
     this.time += dt;
     this.updateDoor(dt);
     this.player.update(dt);
