@@ -592,6 +592,15 @@ Wahrscheinlichkeit, dass alle 64 Felder stimmen; gelb sind Felder unter 0,8. Aus
 `{ id, rects }` gilt weiter. Test-Hook `window.__lastRecognition = { via: 'worker'|'page', ms }`. Neu üben lässt sich
 das Netz mit `build/chess-net/`.
 
+## Grafikstil, Wände, Schriften, 3D-Schach (nach 0.10.5)
+* `settings.graphics.style`: `classic`, `cartoon`, `realistic`; `graphics.quality` kennt zusätzlich `auto`.
+* `settings.posters`: Liste der Bilder an den Wänden (`core/poster-math.js`, `world/posters.js`, Panel `posters`), die Bilddaten
+  liegen in `core/poster-store.js`. Panel `browse`: Stöbern (`ui/browse.js`).
+* `ui/reader/more-fonts.json`: weitere Leseschriften, Schlüssel ist der Paketname; `sys-…` sind Schriften des Systems.
+* `ui/chess/pieces-3d.js`: `pieceGeometries({ coarse })`, ein Feld ist 1 breit, der Springer schaut nach −z; `coarse` ist der
+  kleine Satz in der Halle. `wood-3d.js`: `woodMaterial()` berechnet die Maserung im Shader. Beim Ziehen zählt das Feld
+  unter dem Zeiger.
+
 ## Erster Start (ab 0.7)
 Cozy Shelves trägt keinen Ordner mehr von selbst ein, nur `COZYSHELVES_BOOKS` setzt Ordner (Tests). Solange
 `settings.folders` leer ist, öffnet sich bei jedem Start das Panel `welcome` (`ui/welcome.js`, Parameter `{}`). Es nutzt

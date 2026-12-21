@@ -42,7 +42,10 @@ keyboard and mouse or with a game controller.
   with your own key), otherwise from the image search of Bing, Yandex and DuckDuckGo. "Load all covers now" fetches
   them all at once; the book info lets you choose another cover.
 - A "recently read" shelf, a return desk, reading statistics and a reading diary on the computers.
-- Formats: PDF, EPUB, MOBI/AZW/AZW3, FB2, CBZ, TXT, Markdown, HTML, DOCX, RTF. New files are noticed while the app
+- Browse (`U`) finds a book without typing, by its properties and first letters, also among 10,000 books.
+- Your own pictures and book covers on the walls (`N`): any size and angle, overlapping, in the order you choose.
+- Three art styles (classic, cartoon, realistic) and a quality that adapts to the computer.
+- Formats: PDF, EPUB, MOBI/AZW/AZW3, FB2, CBZ, DjVu, TXT, Markdown, HTML, DOCX, RTF. New files are noticed while the app
   runs; moved books keep their reading position.
 - calibre: a calibre library added as a books folder is read and never changed. Each book stands once (EPUB before
   AZW3, MOBI, PDF) with calibre's metadata and cover; the departments come from its tags, or by choice from authors,
@@ -54,7 +57,7 @@ keyboard and mouse or with a game controller.
 
 **Reading**
 - Full-screen reader with page colours (white, paper, sepia, night, also for PDF pages), fonts (EB Garamond, Literata,
-  Source Serif, Palatino, Atkinson Hyperlegible Next, Segoe UI), font size and page width, bookmarks, notes, search,
+  Source Serif, Palatino, Atkinson Hyperlegible Next, Segoe UI, and more than forty others behind "More fonts"), font size and page width, bookmarks, notes, search,
   a dictionary, translation and Wikipedia look-ups. The search in a PDF marks the hit on the page.
 - Highlights can be filtered by colour and copied as Markdown; `Ctrl+Enter` saves a note.
 - A text view for PDFs: the text of the pages set anew as flowing text in your font, with headings, lists, footnotes
@@ -180,6 +183,7 @@ under *Settings → Audiobooks*.
 | `Space` | jump, or stand up from a seat |
 | `G` / `M` / `V` / `I` | places / record player / Mediathek / reading browser |
 | `H` / `T` or `Ctrl`+`F` | audiobooks / full-text search |
+| `U` / `N` | browse for a book without typing / decorate the walls |
 | `Esc` / `F11` | menu / full screen |
 | `K` `J` `L`, `P` `O` `X` | film, podcast or audiobook: pause, back, forward; film on the screen, in the window (audiobook: the player), stop |
 | in a book | `←` `→` turn pages, `B` bookmark, `T` contents and notes, `F` search in the book, `Ctrl`+`F` search all books, `V` read aloud, `Shift`+`V` voice menu, `S` appearance, `Ctrl`+`+` / `Ctrl`+`−` / `Ctrl`+`0` font size, `X` text view of a PDF, `C` chessboard, `D` diagram onto the board |

@@ -21,6 +21,20 @@ mit freien Büchern, ein eingebauter Lesebrowser, ein Plattenspieler mit ruhiger
 Schachtisch mit Stockfish und Taktikaufgaben sowie zwei Computer am Eingang mit Katalog, Statistik und Spielen.
 Alles lässt sich mit Tastatur und Maus oder mit einem Controller bedienen.
 
+## Noch nicht veröffentlicht
+
+* **Grafikstil**: Unter *Einstellungen → Allgemein* wählst du zwischen Klassisch, Cartoon und Realistisch. Die Qualität
+  „Automatisch“ misst, was der Rechner schafft, und gezeichnet wird nur, was zu sehen ist.
+* **Wände gestalten** (`N`): Eigene Bilder und Buchcover an die Wände kleben, größer, kleiner, gedreht und überlappend,
+  mit freier Wahl, was oben liegt.
+* **Stöbern** (`U`): Ein Buch ohne Tippen finden, über Eigenschaften und Anfangsbuchstaben.
+* **Große Bibliotheken und calibre**: Büchereien mit 10.000 Büchern, mehr Angaben aus calibre. DjVu-Bücher öffnen sich.
+* **Selbst gehostet**: ein kleiner Server mit einem Gedächtnis für alle Geräte, siehe [unten](#selbst-gehostet).
+* **Schachbrett in 3D**: neu modellierte Staunton-Figuren, gemasertes Holz, Schatten und Spiegelungen, der kleine
+  Schachtisch in der Halle passt dazu.
+* **Schriften**: Über vierzig weitere Schriften im Menü Aa hinter „Weitere Schriften“.
+* **Ton**: Was auf der Leinwand läuft, ist im ganzen Haus und im Garten zu hören. Bei Schnee rauscht und knistert nichts mehr.
+
 ## Neu in 0.10.5
 
 * **calibre**: Eine calibre-Bibliothek lässt sich als Bücherordner hinzufügen. Cozy Shelves liest sie und verändert
@@ -300,7 +314,7 @@ Start mit einem frischen Datenordner (siehe *Entwicklung*), die Karte erscheint 
 | `C` | ein Buch im Regal oder auf dem Tisch als gelesen markieren, noch einmal als ungelesen |
 | **`Tab`** | **Abteilungsrad**: halten, Maus in die Richtung, loslassen, und du gehst vor das erste Regal dieser Abteilung. Kurz angetippt bleibt das Rad offen (Klick, Pfeiltasten und `Enter` oder Ziffern). „Zuletzt gelesen“ und „Gelesen“ führen zu ihren Regalen am Durchgang. In der Mitte des Rads steht „Orte“: Maus in die Mitte oder `Q`, und das Rad zeigt statt der Abteilungen alle Orte der Bücherei (Halle, Bücherzimmer, Garten), geordnet wie unter *Orte* (`G`). Loslassen über einem Ort bringt dich sofort dorthin. Noch einmal in die Mitte oder `Q` zeigt wieder die Abteilungen. Steht wegen der Größe der Bücherei nur eine Abteilung im Zimmer, wechselt das Rad sie |
 | `Leertaste` | im Stehen springen, im Sitzen aufstehen. Ein Sprung trägt dich auf niedrige Möbel: Tische, Stühle, Sessel, das Sofa, die Fensterbank, das Sideboard, den Schreibtisch, die Liegestühle und die Pflanzkübel, im Winter auch vom Eis auf den Steg. Gehst du über eine Kante, fällst du hinunter. Stufen bis 20 cm nimmst du im Gehen. Auf Regale, Theken und alles über 0,9 m kommst du nicht. `G` Orte; `M` Plattenspieler; `Esc` Menü; `F11` Vollbild |
-| `V` | Mediathek; `I` Lesebrowser; `H` Hörbücher; `T` oder `Strg`+`F` Volltextsuche |
+| `V` | Mediathek; `I` Lesebrowser; `H` Hörbücher; `T` oder `Strg`+`F` Volltextsuche; `U` Stöbern (ein Buch ohne Tippen finden); `N` Wände gestalten |
 | `K`, `J`, `L` | Film, Podcast oder Hörbuch anhalten und fortsetzen, zurück und vor (Film 10 Sekunden, Podcast 15 Sekunden, Hörbuch 15 Sekunden zurück und 30 Sekunden vor); es gilt, was zuletzt gestartet wurde. Die Medientasten der Tastatur tun dasselbe |
 | `P`, `O`, `X` | Film, Podcast oder Hörbuch im kleinen Spieler: `P` Film auf die Leinwand und zurück zum Ton, `O` im Fenster der Mediathek (beim Podcast die Podcasts, beim Hörbuch der Player), `X` beenden |
 | `Alt`+`←` / `Alt`+`→`, Maustasten 4 und 5 | in Tafeln mit eigener Navigation zurück und vor (Computer, Fernleihe, Mediathek, Zeitung, Podcasts, Lexikon, Lesebrowser, Weltkarte) |
@@ -622,7 +636,7 @@ Hörbuch läuft. Mehr dazu unter *Mediathek*.
 
 ## Bücher & Ordner
 
-* Formate: PDF, EPUB, MOBI/AZW/AZW3/PRC, FB2, CBZ, TXT, Markdown, HTML, DOCX, RTF.
+* Formate: PDF, EPUB, MOBI/AZW/AZW3/PRC, FB2, CBZ, DjVu, TXT, Markdown, HTML, DOCX, RTF.
 * **Vorsortierter Ordner** („Unterordner sind Abteilungen“, z. B. `Bücher`): Jeder Ordner der obersten Ebene wird zu einer eigenen
   **Abteilung**, seine Unterordner zu **Regalen** darin (bei tieferen Ebenen gibt der Ordner, in dem das Buch
   liegt, das Regal vor). Führende Nummern wie `06 ` bestimmen nur die Reihenfolge. Bücher direkt im
@@ -695,7 +709,8 @@ Hörbuch läuft. Mehr dazu unter *Mediathek*.
 
 * **Schrift und Seitenbreite**: Das Menü Aa (`S`) zeigt jede Schrift in ihrer eigenen Gestalt: EB Garamond, Literata,
   Source Serif, Palatino, Atkinson Hyperlegible Next und Segoe UI. Literata, Source Serif und Atkinson liegen der App
-  bei und laden ohne Internet. Die Schriftgröße reicht von 10 bis 48 Pixel und ändert sich über den Schieber, die
+  bei und laden ohne Internet. „Weitere Schriften“ öffnet eine Liste mit über vierzig mitgelieferten Schriften und den
+  bekannten Schriften des Systems, geordnet nach Art. Die Schriftgröße reicht von 10 bis 48 Pixel und ändert sich über den Schieber, die
   Knöpfe − und + oder mit `Strg`+`+` und `Strg`+`−`, `Strg`+`0` stellt 19 Pixel wieder her. In der Seitenansicht
   eines PDFs ändern dieselben Tasten den Zoom. Die Seitenbreite legt fest, wie viele Zeichen eine Zeile fasst, von 45
   bis 110. Beim Ziehen folgt die Seite sofort. Passen zwei Spalten dieser Breite ins Fenster, steht das Buch als

@@ -115,11 +115,49 @@ Bundled into `app/dist`, copied into `app/vendor` by `build/vendor.js`, or insta
 | @csstools/css-tokenizer | 4.0.0 | MIT | main process (installed into the package) | <https://github.com/csstools/postcss-plugins> |
 | @diffusionstudio/piper-wasm | 1.0.0 | MIT | app/vendor: piper-phonemize with eSpeak NG as WebAssembly and the German eSpeak NG data (GPL-3.0-or-later) | <https://github.com/diffusion-studio/piper-wasm> |
 | @exodus/bytes | 1.15.1 | MIT | main process (installed into the package) | <https://github.com/ExodusOSS/bytes> |
+| @fontsource/alegreya | 5.3.1 | OFL-1.1 | app/vendor: font files | <https://github.com/fontsource/font-files> |
+| @fontsource/alegreya-sans | 5.3.1 | OFL-1.1 | app/vendor: font files | <https://github.com/fontsource/font-files> |
+| @fontsource/andika | 5.3.1 | OFL-1.1 | app/vendor: font files | <https://github.com/fontsource/font-files> |
+| @fontsource/bitter | 5.3.1 | OFL-1.1 | app/vendor: font files | <https://github.com/fontsource/font-files> |
+| @fontsource/cardo | 5.3.1 | OFL-1.1 | app/vendor: font files | <https://github.com/fontsource/font-files> |
 | @fontsource/caveat | 5.3.0 | OFL-1.1 | app/vendor: font files | <https://github.com/fontsource/font-files> |
+| @fontsource/comic-neue | 5.3.1 | OFL-1.1 | app/vendor: font files | <https://github.com/fontsource/font-files> |
 | @fontsource/cormorant-garamond | 5.3.0 | OFL-1.1 | app/vendor: font files | <https://github.com/fontsource/font-files> |
+| @fontsource/courier-prime | 5.3.1 | OFL-1.1 | app/vendor: font files | <https://github.com/fontsource/font-files> |
+| @fontsource/crimson-pro | 5.3.1 | OFL-1.1 | app/vendor: font files | <https://github.com/fontsource/font-files> |
+| @fontsource/domine | 5.3.1 | OFL-1.1 | app/vendor: font files | <https://github.com/fontsource/font-files> |
 | @fontsource/eb-garamond | 5.3.0 | OFL-1.1 | app/vendor: font files | <https://github.com/fontsource/font-files> |
+| @fontsource/fira-sans | 5.3.1 | OFL-1.1 | app/vendor: font files | <https://github.com/fontsource/font-files> |
+| @fontsource/gentium-book-plus | 5.3.1 | OFL-1.1 | app/vendor: font files | <https://github.com/fontsource/font-files> |
+| @fontsource/ibm-plex-sans | 5.3.1 | OFL-1.1 | app/vendor: font files | <https://github.com/fontsource/font-files> |
+| @fontsource/ibm-plex-serif | 5.3.1 | OFL-1.1 | app/vendor: font files | <https://github.com/fontsource/font-files> |
+| @fontsource/inter | 5.3.2 | OFL-1.1 | app/vendor: font files | <https://github.com/fontsource/font-files> |
+| @fontsource/jetbrains-mono | 5.3.1 | OFL-1.1 | app/vendor: font files | <https://github.com/fontsource/font-files> |
+| @fontsource/kalam | 5.3.1 | OFL-1.1 | app/vendor: font files | <https://github.com/fontsource/font-files> |
+| @fontsource/lato | 5.3.1 | OFL-1.1 | app/vendor: font files | <https://github.com/fontsource/font-files> |
+| @fontsource/lexend | 5.3.1 | OFL-1.1 | app/vendor: font files | <https://github.com/fontsource/font-files> |
+| @fontsource/libre-baskerville | 5.3.1 | OFL-1.1 | app/vendor: font files | <https://github.com/fontsource/font-files> |
+| @fontsource/libre-caslon-text | 5.3.1 | OFL-1.1 | app/vendor: font files | <https://github.com/fontsource/font-files> |
+| @fontsource/lora | 5.3.1 | OFL-1.1 | app/vendor: font files | <https://github.com/fontsource/font-files> |
+| @fontsource/merriweather | 5.3.1 | OFL-1.1 | app/vendor: font files | <https://github.com/fontsource/font-files> |
+| @fontsource/newsreader | 5.3.1 | OFL-1.1 | app/vendor: font files | <https://github.com/fontsource/font-files> |
+| @fontsource/noto-serif | 5.3.1 | OFL-1.1 | app/vendor: font files | <https://github.com/fontsource/font-files> |
+| @fontsource/nunito | 5.3.1 | OFL-1.1 | app/vendor: font files | <https://github.com/fontsource/font-files> |
+| @fontsource/old-standard-tt | 5.3.1 | OFL-1.1 | app/vendor: font files | <https://github.com/fontsource/font-files> |
+| @fontsource/open-sans | 5.3.1 | OFL-1.1 | app/vendor: font files | <https://github.com/fontsource/font-files> |
+| @fontsource/opendyslexic | 5.3.1 | OFL-1.1 | app/vendor: font files | <https://github.com/fontsource/font-files> |
+| @fontsource/patrick-hand | 5.3.1 | OFL-1.1 | app/vendor: font files | <https://github.com/fontsource/font-files> |
 | @fontsource/playfair-display | 5.3.0 | OFL-1.1 | app/vendor: font files | <https://github.com/fontsource/font-files> |
+| @fontsource/pt-sans | 5.3.1 | OFL-1.1 | app/vendor: font files | <https://github.com/fontsource/font-files> |
+| @fontsource/pt-serif | 5.3.1 | OFL-1.1 | app/vendor: font files | <https://github.com/fontsource/font-files> |
+| @fontsource/rosario | 5.3.1 | OFL-1.1 | app/vendor: font files | <https://github.com/fontsource/font-files> |
+| @fontsource/source-sans-3 | 5.3.2 | OFL-1.1 | app/vendor: font files | <https://github.com/fontsource/font-files> |
+| @fontsource/spectral | 5.3.1 | OFL-1.1 | app/vendor: font files | <https://github.com/fontsource/font-files> |
+| @fontsource/unifrakturmaguntia | 5.3.1 | OFL-1.1 | app/vendor: font files | <https://github.com/fontsource/font-files> |
+| @fontsource/vollkorn | 5.3.1 | OFL-1.1 | app/vendor: font files | <https://github.com/fontsource/font-files> |
 | @fontsource/vt323 | 5.3.0 | OFL-1.1 | app/vendor: font files | <https://github.com/fontsource/font-files> |
+| @fontsource/work-sans | 5.3.1 | OFL-1.1 | app/vendor: font files | <https://github.com/fontsource/font-files> |
+| @fontsource/zilla-slab | 5.3.1 | OFL-1.1 | app/vendor: font files | <https://github.com/fontsource/font-files> |
 | @mozilla/readability | 0.6.0 | Apache-2.0 | bundled into app/dist; main process (installed into the package) | <https://github.com/mozilla/readability> |
 | @xmldom/xmldom | 0.8.15 | MIT | main process (installed into the package) | <https://github.com/xmldom/xmldom> |
 | argparse | 1.0.10 | MIT | main process (installed into the package) | <https://github.com/nodeca/argparse> |
@@ -134,6 +172,7 @@ Bundled into `app/dist`, copied into `app/vendor` by `build/vendor.js`, or insta
 | data-urls | 7.0.0 | MIT | main process (installed into the package) | <https://github.com/jsdom/data-urls> |
 | decimal.js | 10.6.0 | MIT | main process (installed into the package) | <https://github.com/MikeMcl/decimal.js> |
 | dingbat-to-unicode | 1.0.1 | BSD-2-Clause | main process (installed into the package) | <https://github.com/mwilliamson/dingbat-to-unicode> |
+| djvu-rs | 0.46.0 | MIT | app/vendor: the DjVu decoder (WebAssembly) | <https://github.com/matyushkin/djvu-rs> |
 | duck | 0.1.12 | BSD | main process (installed into the package) | <https://github.com/mwilliamson/duck.js> |
 | entities | 2.2.0 | BSD-2-Clause | main process (installed into the package) | <https://github.com/fb55/entities> |
 | entities | 8.1.0 | BSD-2-Clause | main process (installed into the package) | <https://github.com/fb55/entities> |
