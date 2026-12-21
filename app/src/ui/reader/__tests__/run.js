@@ -221,6 +221,13 @@ const norm = (s) => String(s || '').replace(/[’']/g, "'").replace(/\s+/g, ' ')
   });
   await test('every reading font is bundled or a font of the system, with its license', () => {
     for (const [k, f] of Object.entries(S.FONTS)) {
+      if (f.pkg) {
+        // the further fonts come from their npm packages (build/vendor.js copies them)
+        const dir = path.join(ROOT, 'node_modules', '@fontsource', f.pkg.pkg);
+        for (const subset of f.pkg.ext === false ? ['latin'] : ['latin', 'latin-ext']) for (const face of f.pkg.faces) assert(fs.existsSync(path.join(dir, 'files', `${f.pkg.pkg}-${subset}-${face}.woff2`)), `${k} ${subset} ${face}`);
+        assert(/SIL Open Font License|Apache License/i.test(fs.readFileSync(path.join(dir, 'LICENSE'), 'utf8')), `${k} license`);
+        continue;
+      }
       if (!f.dir) { assert(k === 'garamond' || f.system, k); continue; }
       for (const subset of ['latin', 'latin-ext']) for (const st of ['400-normal', '400-italic', '700-normal', '700-italic']) {
         assert(fs.existsSync(path.join(ROOT, 'app', 'data', 'fonts', f.dir, `${f.dir}-${subset}-${st}.woff2`)), `${k} ${subset} ${st}`);

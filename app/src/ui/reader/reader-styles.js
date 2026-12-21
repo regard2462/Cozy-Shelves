@@ -23,7 +23,7 @@ export function migrateReader(r) {
   return true;
 }
 
-import MORE from './more-fonts.json';
+import MORE from './more-fonts.json' with { type: 'json' };
 
 export const THEMES = {
   white: { bg: '#ffffff', fg: '#161616', fg2: '#4d4d4d', link: '#2c5d8c', rule: 'rgba(0,0,0,.22)' },

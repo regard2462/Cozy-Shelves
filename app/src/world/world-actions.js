@@ -1,6 +1,8 @@
 // Interaction layer of the world: looking at things, taking books, the basket, sitting at tables,
 // books lying on tables, paintings, teleports and the small animated props.
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { pieceGeometries } from '../ui/chess/pieces-3d.js';
 import { makeBookMesh, makeOpenBookMesh, loadCover, disposeBookMesh, hasCoverImage } from './books.js';
 import { spineWidth, bookHeight } from './layout.js';
 import { EYE } from './player.js';
@@ -149,11 +151,18 @@ export class Actions {
     const topMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.5 });
     topMat.userData.disposable = true;
     const board = new THREE.Mesh(boxGeo(0.42, 0.02, 0.42), [M.wood('walnut'), M.wood('walnut'), topMat, M.wood('walnut'), M.wood('walnut'), M.wood('walnut')]); board.position.y = 0.01; board.castShadow = true; board.receiveShadow = true; g.add(board);
-    const white = M.plain(0xf0e6d0, { roughness: 0.4 }), black = M.plain(0x2a2320, { roughness: 0.4 });
-    const rnd = seeded(5);
-    const sq = 0.36 / 8;
-    for (let i = 0; i < 8; i++) { for (const [row, mat] of [[1, white], [6, black]]) { const p = new THREE.Mesh(cylGeo(0.008, 0.012, 0.03, 8), mat); p.position.set(-0.18 + sq * (i + 0.5), 0.035, -0.18 + sq * (row + 0.5)); g.add(p); } }
-    for (let i = 0; i < 8; i++) { for (const [row, mat] of [[0, white], [7, black]]) { const h = [0.045, 0.05, 0.055, 0.07, 0.065, 0.055, 0.05, 0.045][i]; const p = new THREE.Mesh(cylGeo(0.01, 0.014, h, 8), mat); p.position.set(-0.18 + sq * (i + 0.5), 0.02 + h / 2, -0.18 + sq * (row + 0.5)); g.add(p); } }
+    // the pieces of the 3D board (ui/chess/pieces-3d.js) in a small, coarse edition: one mesh per colour
+    const geos = pieceGeometries({ coarse: true }), sq = 0.36 / 8, rnd = seeded(5), order = ['rook', 'knight', 'bishop', 'queen', 'king', 'bishop', 'knight', 'rook'];
+    const sets = [[1, 0, Math.PI, M.plain(0xe6cfa2, { roughness: 0.38 })], [6, 7, 0, M.plain(0x33190f, { roughness: 0.34 })]];
+    for (const [pawns, back, turn, mat] of sets) {
+      const parts = [];
+      for (let i = 0; i < 8; i++) for (const [role, row] of [['pawn', pawns], [order[i], back]]) {
+        const p = geos[role].clone(); p.rotateY(turn + (rnd() - 0.5) * 0.5); p.scale(sq, sq, sq);
+        p.translate(-0.18 + sq * (i + 0.5) + (rnd() - 0.5) * 0.004, 0.0205, -0.18 + sq * (row + 0.5) + (rnd() - 0.5) * 0.004); parts.push(p);
+      }
+      g.add(new THREE.Mesh(mergeGeometries(parts, false), mat));
+      for (const p of parts) p.dispose();
+    }
     g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
     g.userData.footprint = null;
     return g;
