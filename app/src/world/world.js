@@ -163,7 +163,9 @@ import { LampSwitch, lampIdOf } from './lamp-switch.js';
 import { attachFloors } from './floors.js';
 import { Winter } from './winter.js';
 import { MobileTier } from './mobile.js';
+import { REST } from '../core/graphics-auto.js';
 
+const CULL = (() => { try { return new URLSearchParams(location.search).get('cull') !== '0'; } catch { return true; } })();
 const BOOKEND = () => M.plain(0xe6dfd2, { roughness: 0.5, metalness: 0.05 });
 
 // The output pass's shader (three's OutputShader) is patched before its program is built: the picture leaves it opaque
@@ -257,6 +259,8 @@ const lampTierFor = (quality) => ({ mobile: 1, low: 1, medium: 2, high: 3 }[qual
  *  level from 25 m on (garden.js) and the birds' twigs only near (birds.js). */
 const MOBILE_PIXELS = { phone: 0.6e6, tablet: 0.9e6 };
 const MOBILE_ANISO = 4;
+/** The most pixels the drawing buffer has per quality, times resolutionScale² (2560 × 1440, 1920 × 1080, 1600 × 900). */
+const PIXELS = { high: 3.7e6, medium: 2.1e6, low: 1.45e6 };
 function mobilePixels() {
   const short = Math.min(screen?.width || 0, screen?.height || 0) || Math.min(window.innerWidth, window.innerHeight);
   return short >= 600 ? MOBILE_PIXELS.tablet : MOBILE_PIXELS.phone;
@@ -402,6 +406,7 @@ export class World {
     this.lampColor = new THREE.Color(); this.glowColor = new THREE.Color();
     this.settings = {};
     this.time = 0;
+    this.inputAt = 0; this.unfocused = false; this.unseen = false; this.resting = null;
     this.department = null;
     this.recent = [];
     this.actions = new Actions(this);
@@ -440,6 +445,7 @@ export class World {
     // Software rendering (SwiftShader, llvmpipe) cannot afford it; ?ao=1 forces it for screenshots.
     let gl = '';
     try { const c = r.getContext(); const ext = c.getExtension('WEBGL_debug_renderer_info'); gl = ext ? c.getParameter(ext.UNMASKED_RENDERER_WEBGL) : c.getParameter(c.RENDERER); } catch {}
+    this.gpuName = String(gl);
     this.softwareGL = /swiftshader|llvmpipe|software/i.test(String(gl));
     this.forceAO = new URLSearchParams(location.search).get('ao') === '1';
     this.ao.blendIntensity = 0.8;
@@ -482,7 +488,11 @@ export class World {
     const dpr = Math.min(window.devicePixelRatio, 2);
     // 'mobile': a budget of pixels instead of a share of the display's (the resolution scales the budget), never more
     // than the display has
-    this.renderer.setPixelRatio(this.mobile ? Math.min(dpr, Math.sqrt(mobilePixels() * scale * scale / Math.max(1, w * h))) : dpr * scale);
+    // the other qualities: the display's own pixels up to a budget (PIXELS). A 4K display at 'high' was 8 million pixels
+    // with four samples each, more than most graphics cards draw 60 times a second; the picture is scaled up instead
+    const budget = this.mobile ? mobilePixels() : PIXELS[this.quality] || PIXELS.high;
+    const fit = Math.sqrt(budget * scale * scale / Math.max(1, w * h));
+    this.renderer.setPixelRatio(this.mobile ? Math.min(dpr, fit) : Math.min(dpr * scale, fit));
     this.renderer.setSize(w, h, false);
     // the composer keeps the pixel ratio it was made with: without this, bloom, AO and the rays rendered at one pixel
     // per CSS pixel whatever the display or the resolution setting
@@ -537,12 +547,15 @@ export class World {
     this.lampSwitch.prepare(this.static);   // every glowing lamp part carries its lamp's number into the batches
     this.#batchStatic(); lap('batch');
     // the quality 'mobile' (mobile.js): its pool of lights, the trees and the openings of this build
-    this.mobileTier.setup(this.builtMobile);
+    // (every quality leaves out what no opening shows; ?cull=0 draws it all, for comparisons)
+    this.mobileTier.cull = CULL;
+    this.mobileTier.setup(true, { pooled: this.quality !== 'high', lights: this.builtMobile ? 4 : this.quality === 'low' ? 6 : 9, shadows: this.quality === 'medium' });
     this.#padLights();
     this.#warmUp(); lap('warmup');
     this.#disposeRetired();   // after the new materials took over the shader programs (#clearStatic)
     this.focusDepartment = undefined; this.focusT = 0;
     if (!this.layout.allDepartments) this.opts.onDepartment?.(this.department, this.layout.departments);
+    this.builtAt = performance.now();
     (this.buildTimes = this.buildTimes || []).push(Math.round(performance.now() - t0));
   }
 
@@ -583,7 +596,7 @@ export class World {
     this.static.remove(this.shelfGroup); this.retired.push(this.shelfGroup); this.shelfGroup = null;
     this.layout = next; this.department = next.department; this.recent = recent;
     this.#buildShelves();
-    if (this.builtMobile) this.mobileTier.refreshShelves();
+    this.mobileTier.refreshShelves();
     this.reflections?.invalidate();
     this.actions.setBasket([...this.actions.basket]);
     this.actions.refreshDisplayTable();
@@ -600,7 +613,7 @@ export class World {
     if (!this.layout || !this.shelfGroup) return false;
     this.static.remove(this.shelfGroup); this.retired.push(this.shelfGroup); this.shelfGroup = null;
     this.#buildShelves();
-    if (this.builtMobile) this.mobileTier.refreshShelves();
+    this.mobileTier.refreshShelves();
     this.actions.setBasket([...this.actions.basket]);
     this.actions.refreshDisplayTable();
     this.#warmUp();
@@ -872,7 +885,7 @@ export class World {
     // (a light on no layer is not drawn: the lamps of 'mobile' stand behind its pool, mobile.js)
     this.scene.traverseVisible((o) => { if (o.isPointLight && !o.userData.pad && o.layers.mask !== 0) n++; });
     const marks = this.lightMarks || (this.lightMarks = {});
-    const mark = this.lampTier + (this.mobileTier.on ? 'm' : '');
+    const mark = this.lampTier + (this.mobileTier.lightCount ? 'm' + this.mobileTier.lightCount : '');
     const want = Math.max(marks[mark] || 0, n);
     marks[mark] = want;
     let pads = this.lightPads;
@@ -1398,7 +1411,9 @@ export class World {
     this.#applyMobile();
     this.player.sensitivity = g.mouseSensitivity || 1; this.player.fov = g.fov || 72;
     // 0 = the display's rate; phones start at 30 (api-web.js freshProfileOverrides)
-    this.frameCap = Math.max(0, +g.frameCap || 0);
+    // (never chosen: 60; a display of 144 Hz had the card draw a quiet room 144 times a second)
+    this.frameCap = g.frameCap === undefined ? 60 : Math.max(0, +g.frameCap || 0);
+    this.saver = g.saver !== false;
 
     const wantShadows = g.shadows !== false && this.quality !== 'low';
     if (this.renderer.shadowMap.enabled !== wantShadows) {
@@ -1520,14 +1535,20 @@ export class World {
   // ------------------------------------------------------------------ loop ----
   start() {
     if (this.running) return;
-    this.running = true; this.clock.start();
+    this.running = true; this.clock.start(); this.noteInput();
     let last = 0;
     const loop = (t) => {
       if (!this.running) return;
       requestAnimationFrame(loop);
       // behind an open panel the world is blurred: 15 frames a second are plenty there, and behind the
       // full-screen reader none at all (the panels scroll and animate more smoothly without the 3D load)
-      if (this.background === 'paused') return;
+      if (this.background === 'paused' || this.unseen) return;
+      // the saver: another window has the focus, or nobody has touched anything for a while (unless a film plays)
+      this.resting = !this.background && this.saver && !this.watching?.() && (this.unfocused ? 'blurred' : t - this.inputAt > REST.idleAfter ? 'idle' : null);
+      if (this.resting) {
+        if (t - last < 1000 / (this.resting === 'idle' ? REST.idleFps : REST.blurredFps) - 4) return;
+        last = t; this.resetFrameStats(); this.frame(); return;
+      }
       if (this.background === 'dim' && t - last < 1000 / 15) return;
       // a frame cap (settings graphics.frameCap, phones: 30): a frame is skipped while the last one is younger than
       // the interval, less a slice so that a 60 Hz display at a cap of 30 draws every second frame and never a third
@@ -1541,6 +1562,8 @@ export class World {
     };
     requestAnimationFrame(loop);
   }
+  /** Somebody is there (a key, the mouse, the gamepad): the full frame rate again. */
+  noteInput() { this.inputAt = performance.now(); }
   /** The time between two drawn frames of the open world, kept for the last 120 frames (main.js lowers the resolution
    *  on a phone when the median stays slow). */
   noteFrameTime(ms) {

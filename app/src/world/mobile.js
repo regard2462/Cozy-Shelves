@@ -17,6 +17,12 @@
 //     (programs of their own, compiled with the world's warm-up).
 //   • The opaque things sorted by their program first (fewer program switches, each of which uploads every light).
 //   • The furniture merged into the batches is hidden and stands still: its matrices are no longer updated.
+// 0.11: the openings, the frozen matrices and the sorting serve every quality (`setup(true, { pooled: false })`); the
+// pool of lights is for all but 'high'. What the other qualities need on top:
+//   • A lamp's light must stay in the scene (the number of lights is compiled into every shader), so of a thing that
+//     holds a light only the meshes are left out, never the thing itself.
+//   • Things cast shadows into the view from places the eye does not see: a frame that redraws a shadow map (about one
+//     a second, environment.js) is drawn whole.
 import * as THREE from 'three';
 import { HOUSE } from './outdoor.js';
 import { HALL, ROOM, PASSAGE } from './layout.js';
@@ -30,6 +36,9 @@ const zoneAt = (z) => (z > HOUSE.front ? OUT : z > HALL.z0 ? HALLZ : z > ROOM.z1
 const v = new THREE.Vector3(), sphere = new THREE.Sphere(), m4 = new THREE.Matrix4();
 const cam4 = [0, 1, 2, 3].map(() => new THREE.Vector3()), clipped = Array.from({ length: 8 }, () => new THREE.Vector3());
 const FULL = [-1, -1, 1, 1];
+const lightIn = new WeakMap();
+/** Does a group hold a light (looked up once: the animals and the weather have none)? */
+function hasLight(g) { if (!lightIn.has(g)) { let l = false; g.traverse((o) => { if (o.isLight) l = true; }); lightIn.set(g, l); } return lightIn.get(g); }
 const meet = (a, b) => { if (!a || !b) return null; const r = [Math.max(a[0], b[0]), Math.max(a[1], b[1]), Math.min(a[2], b[2]), Math.min(a[3], b[3])]; return r[0] < r[2] && r[1] < r[3] ? r : null; };
 const join = (a, b) => (!a ? b : !b ? a : [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])]);
 const quadOf = (x0, x1, y0, y1, z) => [[x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z]].map((p) => new THREE.Vector3(...p));
@@ -44,22 +53,27 @@ export class MobileTier {
     this.hidden = [];                        // objects left out of this frame: [object, visible]
     this.stats = { zones: '', garden: true, trees: 0, treesShown: 0, objects: 0, hiddenObjects: 0 };
     this.frozen = [];                        // the furniture merged into the batches: their matrices stand still
+    this.shadowed = false;
+    this.pooled = false;                     // the pool of lights in place of the lamps' own (all but 'high')
     this.cull = true;                        // (false: every zone in full view; the checks compare the pictures)
   }
 
   /** After a build (and when the quality changes): on or off, with the lights, trees and openings of this build. */
-  setup(on) {
+  setup(on, { pooled = true, lights = MOBILE_LIGHTS, shadows = false } = {}) {
     const w = this.world, r = w.renderer;
     this.off();
     this.on = !!on;
     if (!this.on) return;
+    this.pooled = pooled;
+    this.shadowed = shadows || !pooled;     // shadow maps are drawn from the same scene
+    this.poolSize = lights;
     // the lights: every point light of the scene leaves the frame (layers), the pool stands in for them
     this.candidates = [];
-    w.scene.traverse((o) => { if (o.isPointLight && !o.userData.pad && !o.userData.mobilePool) this.candidates.push({ light: o, mask: o.layers.mask, zone: null }); });
+    if (pooled) w.scene.traverse((o) => { if (o.isPointLight && !o.userData.pad && !o.userData.mobilePool) this.candidates.push({ light: o, mask: o.layers.mask, zone: null }); });
     for (const c of this.candidates) c.light.layers.disableAll();
     this.pool = new THREE.Group(); this.pool.name = 'mobile-lights';
     this.slots = [];
-    for (let i = 0; i < MOBILE_LIGHTS; i++) {
+    for (let i = 0; pooled && i < lights; i++) {
       const l = new THREE.PointLight(0x000000, 0, 1, 2); l.userData.mobilePool = true; l.position.set(0, -60, 0);
       this.pool.add(l); this.slots.push({ light: l, cand: null, w: 0 });
     }
@@ -80,7 +94,7 @@ export class MobileTier {
     // furniture's placements, the batches and the shelves' parts (by where they stand)
     this.items = [];
     const garden = w.env?.scenery;
-    if (garden) for (const c of garden.children) if (!c.isBatchedMesh) this.#addItem(c, true);
+    if (garden) for (const c of garden.children) if (!c.isBatchedMesh || !pooled) this.#addItem(c, true);
     for (const c of w.static.children) {
       if (c === w.shelfGroup) { for (const k of c.children) this.#addItem(k, false, true); continue; }
       if (c.userData.batch) { for (const k of c.children) this.#addItem(k); continue; }
@@ -89,6 +103,8 @@ export class MobileTier {
     // the trees: one sphere per tree (its near template's bounds in the tree's matrix), culled here
     this.trees = [];
     this.batches = new Set();
+    // (a quality with shadows draws the trees' shadows from these batches: there the trees are left out for the frame only,
+    // afterRender, and three goes on culling them as well)
     for (const e of w.env?.garden?.lod?.trees || []) {
       const [bm, id, gid] = e.parts[0];
       bm.getMatrixAt(id, m4);
@@ -98,7 +114,7 @@ export class MobileTier {
       this.trees.push({ parts: e.parts, sphere: s, shown: true });
       for (const [b] of e.parts) this.batches.add(b);
     }
-    for (const b of this.batches) { b.userData.mobileCull = [b.perObjectFrustumCulled, b.sortObjects]; b.perObjectFrustumCulled = false; b.sortObjects = false; }
+    if (!this.shadowed) for (const b of this.batches) { b.userData.mobileCull = [b.perObjectFrustumCulled, b.sortObjects]; b.perObjectFrustumCulled = false; b.sortObjects = false; }
     // the furniture drawn by the batches (world.js #batchStatic) is hidden and never moves: three need not bring its
     // matrices up to date every frame (some four hundred of them); they stay as the batches were made
     w.static.updateMatrixWorld(true);
@@ -112,6 +128,20 @@ export class MobileTier {
 
   #addItem(obj, garden = false, shelf = false) {
     obj.updateMatrixWorld(true);
+    if (!this.pooled) {
+      let lit = false;
+      obj.traverse((o) => { if (o.isLight) lit = true; });
+      if (lit) {
+        if (obj.isLight) return;
+        // (a mesh above a light stays; the furniture drawn by the batches is hidden anyway)
+        if (!obj.isMesh || !obj.children.length) { for (const c of [...obj.children]) this.#addItem(c, garden, shelf); return; }
+        for (const c of [...obj.children]) this.#addItem(c, garden, shelf);
+        return;
+      }
+      if (obj.isMesh && obj.userData.batched && !obj.children.length) return;
+    }
+    // (a batch of trees or grass without a box of its own yet)
+    if (obj.isBatchedMesh || obj.isPoints) { if (garden) this.items.push({ obj, sphere: new THREE.Sphere(new THREE.Vector3(), 1e4), zones: 1 << OUT, shelf }); return; }
     const box = new THREE.Box3().setFromObject(obj, true);
     if (box.isEmpty()) return;
     const s = box.getBoundingSphere(new THREE.Sphere()); s.radius += 0.2;
@@ -142,7 +172,7 @@ export class MobileTier {
     for (const o of this.frozen) { o.matrixAutoUpdate = true; o.matrixWorldAutoUpdate = true; }
     this.frozen = [];
     if (this.sorting) { w.renderer.setOpaqueSort(null); this.sorting = false; }
-    this.on = false;
+    this.on = false; this.pooled = false;
   }
 
   /** Are the animals of the garden to be posed this frame (the garden was in view in the last one)? Out of view they
@@ -150,7 +180,7 @@ export class MobileTier {
   get posed() { return !this.on || this.stats.garden; }
 
   /** The number of point lights the shaders are built for, or null when the tier is off. */
-  get lightCount() { return this.on ? MOBILE_LIGHTS : null; }
+  get lightCount() { return this.on && this.pooled ? this.poolSize : null; }
 
   /** The rectangle (normalised device coordinates) the openings of a list cover on the screen, null: none in view. */
   #cover(quads, cam) {
@@ -207,8 +237,11 @@ export class MobileTier {
     const w = this.world, cam = w.camera;
     cam.updateMatrixWorld();
     this.viewProj.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
-    this.#lights(dt, cam.position);
-    const rects = this.rects = this.cull ? this.#zones(cam) : [FULL, FULL, FULL, FULL];
+    if (this.pooled) this.#lights(dt, cam.position);
+    // (a shadow map is drawn in this frame: everything that casts must be there)
+    const whole = this.shadowed && w.renderer.shadowMap.enabled && ((w.env?.sun?.castShadow && w.env.sun.shadow.needsUpdate) || w.lampShadowsDue || (w.env?.fires || []).some((f) => f.light?.castShadow && f.light.shadow.needsUpdate) || (w.fire?.light?.castShadow && w.fire.light.shadow.needsUpdate));
+    this.stats.whole = whole;
+    const rects = this.rects = this.cull && !whole ? this.#zones(cam) : [FULL, FULL, FULL, FULL];
     // a frustum per zone through its rectangle: the projection squeezed so that the rectangle fills the view
     for (let z = 0; z < 4; z++) {
       const rect = rects[z];
@@ -220,7 +253,8 @@ export class MobileTier {
     this.stats.zones = rects.map((r) => (r ? (r === FULL || (r[0] === -1 && r[2] === 1 && r[1] === -1 && r[3] === 1) ? 'F' : 'P') : '-')).join('');
     const garden = !!rects[OUT];
     this.stats.garden = garden;
-    if (!garden) for (const g of [w.env?.scenery, w.fauna?.group, w.wildlife?.group]) if (g && g.visible) { this.hidden.push([g, true]); g.visible = false; }
+    if (!garden && this.pooled) for (const g of [w.env?.scenery, w.fauna?.group, w.wildlife?.group]) if (g && g.visible) { this.hidden.push([g, true]); g.visible = false; }
+    if (!garden && !this.pooled) for (const g of [w.fauna?.group, w.wildlife?.group, w.env?.sky, w.env?.stars?.points, w.env?.rain, w.env?.snow, w.env?.weather?.splash]) if (g && g.visible && !hasLight(g)) { this.hidden.push([g, true]); g.visible = false; }
     // the things: shown when a zone they touch can show them there
     let hid = 0;
     for (const it of this.items) {
@@ -233,7 +267,7 @@ export class MobileTier {
     this.stats.hiddenObjects = hid; this.stats.objects = this.items.length;
     // the trees: in the garden's frustum or not (changed instances only: BatchedMesh rebuilds its lists then)
     let n = 0;
-    if (garden) {
+    if (garden && !whole) {
       const f = this.frustums[OUT];
       for (const t of this.trees) {
         const show = f.intersectsSphere(t.sphere);
@@ -247,6 +281,7 @@ export class MobileTier {
 
   /** Right after the frame: what was left out comes back. */
   afterRender() {
+    if (this.on && this.shadowed) for (const t of this.trees) if (!t.shown) { t.shown = true; for (const [b, id] of t.parts) b.setVisibleAt(id, true); }
     for (const [o, vis] of this.hidden) o.visible = vis;
     this.hidden.length = 0;
   }
@@ -263,8 +298,11 @@ export class MobileTier {
       const reach = Math.max(0, 1 - d / (range + 3));
       c.score = on && c.light.intensity > 0 ? c.light.intensity * reach * reach * (c.zone === here ? 4 : 1) : 0;
     }
-    const want = this.candidates.filter((c) => c.score > 0).sort((a, b) => b.score - a.score).slice(0, MOBILE_LIGHTS);
-    const step = Math.min(1, (dt || 0.016) * FADE);
+    const want = this.candidates.filter((c) => c.score > 0).sort((a, b) => b.score - a.score).slice(0, this.poolSize);
+    // (a jump, the wheel or a seat far off: the lamps there are lit at once, nobody saw the way)
+    const jump = !this.eyeWas || this.eyeWas.distanceTo(eye) > 2;
+    (this.eyeWas ||= new THREE.Vector3()).copy(eye);
+    const step = jump ? 1 : Math.min(1, (dt || 0.016) * FADE);
     for (const s of this.slots) {
       if (s.cand && !want.includes(s.cand)) { s.w -= step; if (s.w <= 0) { s.w = 0; s.cand = null; } }
       else if (s.cand) s.w = Math.min(1, s.w + step);
@@ -272,7 +310,7 @@ export class MobileTier {
     for (const c of want) {
       if (this.slots.some((s) => s.cand === c)) continue;
       const free = this.slots.find((s) => !s.cand);
-      if (free) { free.cand = c; free.w = 0; }
+      if (free) { free.cand = c; free.w = jump ? 1 : 0; }
     }
     for (const s of this.slots) {
       const l = s.light, c = s.cand;

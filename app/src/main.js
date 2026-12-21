@@ -30,6 +30,8 @@ import { startSearchActivity } from './ui/search/activity.js';
 import { has, touch, isWeb, UNAVAILABLE } from './core/platform.js';
 import { TouchInput } from './input/touch.js';
 import { TouchHud } from './ui/touch-hud.js';
+// the quality "Automatisch": the preset for this graphics chip, lowered while frames are slow (core/graphics-auto.js)
+import { effectiveSettings, startAuto, nextAuto } from './core/graphics-auto.js';
 // the textures of the rooms: kept from the last start, painted ahead by workers at a first one (world/texture-store.js)
 import { textureStore } from './world/texture-store.js';
 
@@ -169,7 +171,12 @@ async function main() {
   // a weather that changes by itself (or the real one outside): the rain's sound and the clock chip follow
   // the weather changed (changing or live weather): the HUD's weather icon; the sounds follow the world by themselves (audio/soundscape.js)
   world.sky.onChange(() => hud?.tick());
-  world.applySettings(state.settings);
+  if (state.settings.graphics?.quality === 'auto') {
+    const auto = startAuto(state.settings.graphics.auto, world.gpuName, navigator.hardwareConcurrency || 8);
+    if (auto !== state.settings.graphics.auto) { state.settings.graphics = { ...state.settings.graphics, auto }; api.settings.set({ graphics: { auto } }).catch(() => {}); }
+  }
+  world.applySettings(effectiveSettings(state.settings));
+  watchWindow();
 
   wheel = new CategoryWheel($('#hud'), ctx, {
     onPick: (name) => setDepartment(name),
@@ -217,6 +224,7 @@ async function main() {
   loading.classList.add('hidden');
   androidReady();
   watchPhoneFrames();
+  watchAutoQuality();
   // the pictures painted at this start go into the store once the start is over (idle time)
   setTimeout(() => textureStore.settle().catch(() => {}), 4000);
   window.__app.textures = textureStore;   // (the checks: info())
@@ -361,6 +369,38 @@ function watchPhoneFrames() {
     setTimeout(check, 10000);
   };
   setTimeout(check, 10000);
+}
+
+/** The quality "Automatisch" (core/graphics-auto.js): looks at the frames every few seconds and goes down a step when
+ *  they are slow; a minute of easy frames counts as an easy session, after three of them the next start tries more. */
+function watchAutoQuality() {
+  let easy = 0, counted = false;
+  setInterval(() => {
+    const g = state.settings.graphics || {};
+    if (g.quality !== 'auto' || currentPanel() || document.hidden || !world.running || world.resting) { easy = 0; return; }
+    const st = world.frameStats();
+    if (!st || st.n < 60) return;
+    // (the first seconds after a build compile shaders and upload textures: they say nothing)
+    if (performance.now() - world.builtAt < 12000) { world.resetFrameStats(); return; }
+    const next = nextAuto(g.auto, st);
+    if (next) {
+      easy = 0;
+      console.log(`[main] slow frames (median ${Math.round(st.median)} ms, main thread ${Math.round(st.work)} ms): ${g.auto?.tier} ${g.auto?.scale} → ${next.tier} ${next.scale}`);
+      api.settings.set({ graphics: { auto: next } }).catch(() => {});
+      world.resetFrameStats();
+    } else if (!counted && ++easy >= 12) { counted = true; api.settings.set({ graphics: { auto: { ...g.auto, wins: (g.auto?.wins || 0) + 1 } } }).catch(() => {}); }
+  }, 5000);
+}
+
+/** The world rests with the window: minimised it draws nothing, behind another window a few frames a second (a film on
+ *  the screen keeps the full rate), and with nobody at the keys for a while half of them (world.js start). */
+function watchWindow() {
+  const touchInputNow = () => world.noteInput();
+  for (const ev of ['keydown', 'mousemove', 'mousedown', 'wheel', 'touchstart', 'touchmove']) window.addEventListener(ev, touchInputNow, { passive: true, capture: true });
+  window.addEventListener('blur', () => { world.unfocused = true; });
+  window.addEventListener('focus', () => { world.unfocused = false; world.noteInput(); });
+  api.on?.('app:visible', (on) => { world.unseen = on === false; world.noteInput(); });
+  world.watching = () => !!mediaPlayer.current && mediaPlayer.mode === 'screen';
 }
 
 /** Behind the world map the world stands still: a small still of it under the veil of the panel layer, in place of the
@@ -607,7 +647,7 @@ function bindKeys() {
 function onSettingsChanged(s) {
   applyTheme(themeOf(s));
   i18n.setLanguage(s.language || 'de');
-  world.applySettings(s);
+  world.applySettings(effectiveSettings(s));
   audio.setVolumes?.({ music: s.audio?.music, ambient: s.audio?.ambient, sfx: s.audio?.sfx });
   if (s.paintings?.mode !== lastPaintingsMode) { lastPaintingsMode = s.paintings?.mode; loadPaintings(s, api).then((list) => world.actions.setPaintings(list, s.paintings?.mode || 'impressionist')); }
   hud.refresh();

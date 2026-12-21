@@ -751,7 +751,7 @@ export function makeGarden() {
      *  25 m on (the shader's band 25 … 40 m instead of 45 … 70 m, updateLod follows uLodFar). The far level is the
      *  same tree with fewer, larger cards. */
     setQuality(q, opts = {}) {
-      const [near, far] = opts.mobile ? [25, 40] : [45, 70];
+      const [near, far] = opts.mobile || q === 'low' ? [25, 40] : q === 'medium' ? [35, 55] : [45, 70];
       if (NATURE.uLodNear.value !== near || NATURE.uLodFar.value !== far) { NATURE.uLodNear.value = near; NATURE.uLodFar.value = far; lodTimer = 0; }
       grassShare = { high: 1, medium: 0.5, low: 0 }[q] ?? 1;
       for (const m of grassChunks) m.count = Math.round(m.userData.full * grassShare);

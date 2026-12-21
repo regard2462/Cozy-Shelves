@@ -28,12 +28,12 @@ export const UNAVAILABLE = {
 
 /**
  * Graphics defaults for the first start on this device: a phone or a tablet starts with the quality 'mobile' (no bloom,
- * shadows, ambient occlusion or god rays, a budget of pixels: world.js), a browser on a computer starts medium, the
+ * shadows, ambient occlusion or god rays, a budget of pixels: world.js), a browser on a computer starts with 'auto', the
  * desktop app keeps its own defaults. The user's own choice in the settings always wins (this only fills a fresh
  * profile; core/api-web.js has the same for the browser version).
  */
 export function graphicsPreset() {
   if (isAndroid || touch) return { quality: 'mobile', bloom: false, shadows: false, ssao: false, godrays: false, resolutionScale: 1 };
-  if (isWeb) return { quality: 'medium', bloom: true, shadows: true, ssao: false, godrays: false, resolutionScale: 1 };
+  if (isWeb) return { quality: 'auto', resolutionScale: 1 };
   return null;
 }

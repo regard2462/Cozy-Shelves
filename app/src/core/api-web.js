@@ -39,7 +39,7 @@ function phoneLike() {
 function freshProfileOverrides() {
   const o = { fulltext: { enabled: false }, webCovers: false, webMetadata: false, firstRun: true };
   if (phoneLike()) o.graphics = { ...PHONE_GRAPHICS };
-  else o.graphics = { quality: 'medium', ssao: false, godrays: false };
+  else o.graphics = { quality: 'auto' };
   return o;
 }
 

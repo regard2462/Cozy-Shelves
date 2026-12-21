@@ -215,6 +215,11 @@ function createMainWindow() {
   mainWin.on('app-command', (e, cmd) => {
     if (cmd === 'browser-backward' || cmd === 'browser-forward') broadcast('app:nav', cmd === 'browser-backward' ? -1 : 1);
   });
+  // minimised or hidden: the world draws nothing (the page is never told by itself, backgroundThrottling is off)
+  if (!hidden) {
+    for (const ev of ['minimize', 'hide']) mainWin.on(ev, () => broadcast('app:visible', false));
+    for (const ev of ['restore', 'show', 'focus']) mainWin.on(ev, () => broadcast('app:visible', true));
+  }
   mainWin.on('enter-full-screen', () => settings.set({ window: { ...settings.get('window'), fullscreen: true } }));
   mainWin.on('leave-full-screen', () => settings.set({ window: { ...settings.get('window'), fullscreen: false } }));
   if (isDev && process.env.COZYSHELVES_DEVTOOLS) mainWin.webContents.openDevTools({ mode: 'detach' });

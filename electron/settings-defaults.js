@@ -14,7 +14,11 @@ const DEFAULTS = {
   // the lamps switched off by hand (E or a click on a lamp): ids from their place in the layout (app/src/world/lamp-switch.js)
   lampsOff: [],
   folders: [], // [{ path, mode: 'structured' | 'auto' }]
-  graphics: { quality: 'high', bloom: true, shadows: true, ssao: true, fov: 72, mouseSensitivity: 1.0, resolutionScale: 1.0, godrays: true },
+  // quality: 'auto' (the preset for this graphics chip, lowered by itself while frames are slow: app/src/core/graphics-auto.js,
+  // what it found out stands in `auto`), 'high', 'medium', 'low' or 'mobile'; style: the look of the world, 'classic',
+  // 'cartoon' or 'realistic' (app/src/world/styles.js); frameCap: frames a second, 0 = the display's rate; saver: fewer
+  // frames while nobody does anything or another window has the focus
+  graphics: { quality: 'auto', auto: null, style: 'classic', frameCap: 60, saver: true, bloom: true, shadows: true, ssao: true, fov: 72, mouseSensitivity: 1.0, resolutionScale: 1.0, godrays: true },
   light: { brightness: 1.0, warmth: 0.65 },
   weather: 'clear', // clear | overcast | rain | storm | snow | fog (the fixed weather in the old words: see `sky`)
   // real | cycle (day and night in turn) | day (only the day) | night (only the night) | fixed | golden (a low evening sun
@@ -130,6 +134,12 @@ function migrateSettings(data) {
   if (g && (g.scaleSchema || 0) < 1) {
     if ((g.resolutionScale || 1) > 1) { g.resolutionScale = 1; changed = true; }
     g.scaleSchema = 1;
+  }
+  // 0.11: 'high' was the default up to 0.10 (nobody was asked): once, it becomes 'auto', which gives a fast graphics card
+  // the same and spares a slow one. Chosen again afterwards, 'high' stays.
+  if (g && (g.autoSchema || 0) < 1) {
+    if (g.quality === 'high') { g.quality = 'auto'; changed = true; }
+    g.autoSchema = 1;
   }
   // 0.7: the weather becomes a base with fog and wind (`sky`). An old single word is taken over once (sky.schema marks it):
   // 'fog' is the grey fog of before, overcast with dense fog; every other word is the base itself.
