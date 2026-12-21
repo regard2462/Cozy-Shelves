@@ -6,6 +6,7 @@ import { h, $, clear, escapeHtml } from './core/dom.js';
 import { audio } from './audio/engine.js';
 import { initPanels, openPanel, closePanel, closeAllPanels, currentPanel, dispatchPanelKey, trapTab, isPanelOpen, panelNav } from './ui/panels.js';
 import { World } from './world/world.js';
+import { applyRenderStyle, styleOf, STYLES, LOOK } from './world/styles.js';
 import { Hud } from './ui/hud.js';
 import { loadPaintings, instantPaintings } from './ui/paintings.js';
 import { CategoryWheel } from './ui/wheel.js';
@@ -99,6 +100,8 @@ async function main() {
 
   // world (its floor asks for the boards' texture at once: the pictures of the rooms first, texture-store.js)
   await textureStore.ready();
+  if (STYLES.includes(qp.get('style'))) state.settings.graphics = { ...state.settings.graphics, style: qp.get('style') };
+  applyRenderStyle(styleOf(state.settings));   // (before the first shader: world/styles.js)
   world = new World($('#world'), {
     // the quality 'mobile' draws without multisampling (the canvas keeps what it was made with until the next start)
     antialias: state.settings.graphics?.quality !== 'mobile',

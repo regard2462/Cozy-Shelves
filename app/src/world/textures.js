@@ -5,6 +5,8 @@ import * as THREE from 'three';
 import { PAINTERS, keyOf, canvas, paperGrain, mulberry32 } from './texture-paint.js';
 import { textureStore } from './texture-store.js';
 
+import { LOOK, paintedFlat } from './styles.js';
+
 export { mulberry32 };
 const cache = new Map();
 
@@ -28,7 +30,7 @@ function make(kind, opts, specs) {
     textureStore.remember(key, images);
   }
   const res = {};
-  for (const [name, spec] of Object.entries(specs)) if (images[name]) { res[name] = toTexture(images[name], spec); res[name].userData.key = key; }   // (the key: the checks)
+  for (const [name, spec] of Object.entries(specs)) if (images[name]) { res[name] = toTexture(LOOK.cartoon && name === 'map' && kind !== 'rug' ? paintedFlat(images[name]) : images[name], spec); res[name].userData.key = key; }   // (the key: the checks)
   cache.set(key, res); return res;
 }
 const linear = (repeat, aniso) => ({ repeat, srgb: false, aniso });

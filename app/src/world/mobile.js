@@ -239,7 +239,7 @@ export class MobileTier {
     this.viewProj.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
     if (this.pooled) this.#lights(dt, cam.position);
     // (a shadow map is drawn in this frame: everything that casts must be there)
-    const whole = this.shadowed && w.renderer.shadowMap.enabled && ((w.env?.sun?.castShadow && w.env.sun.shadow.needsUpdate) || w.lampShadowsDue || (w.env?.fires || []).some((f) => f.light?.castShadow && f.light.shadow.needsUpdate) || (w.fire?.light?.castShadow && w.fire.light.shadow.needsUpdate));
+    const whole = this.shadowed && w.renderer.shadowMap.enabled && ((w.env?.sun?.castShadow && w.env.sun.shadow.needsUpdate) || w.bounce?.due || (w.env?.fires || []).some((f) => f.light?.castShadow && f.light.shadow.needsUpdate) || (w.fire?.light?.castShadow && w.fire.light.shadow.needsUpdate));
     this.stats.whole = whole;
     const rects = this.rects = this.cull && !whole ? this.#zones(cam) : [FULL, FULL, FULL, FULL];
     // a frustum per zone through its rectangle: the projection squeezed so that the rectangle fills the view

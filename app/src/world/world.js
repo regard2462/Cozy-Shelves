@@ -163,6 +163,7 @@ import { LampSwitch, lampIdOf } from './lamp-switch.js';
 import { attachFloors } from './floors.js';
 import { Winter } from './winter.js';
 import { MobileTier } from './mobile.js';
+import { LOOK, mergeStyle, RoomBounce } from './styles.js';
 import { REST } from '../core/graphics-auto.js';
 
 const CULL = (() => { try { return new URLSearchParams(location.search).get('cull') !== '0'; } catch { return true; } })();
@@ -368,7 +369,7 @@ export class World {
     // context keeps it until the next start)
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: opts.antialias !== false, powerPreference: 'high-performance', stencil: false });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping; this.renderer.toneMappingExposure = 1.0;
+    this.renderer.toneMapping = LOOK.cartoon ? THREE.NeutralToneMapping : THREE.ACESFilmicToneMapping; this.renderer.toneMappingExposure = 1.0;
     this.renderer.shadowMap.enabled = true; this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.scene = new THREE.Scene(); this.scene.background = null;
     this.camera = new THREE.PerspectiveCamera(72, 1, 0.1, 300);
@@ -463,6 +464,12 @@ export class World {
     this.godrays = new GodRays(this);
     this.godrays.attach(this.composer, this.renderPass, this.bloom, this.output);
     mergeBloom(this.output);
+    this.style = mergeStyle(this.output, this.vignette.uniforms);   // the comic's lines and colours, the camera's grain (styles.js)
+    if (LOOK.realistic) {
+      this.bounce = new RoomBounce(this);
+      this.ao.blendIntensity = 0.95;
+      this.ao.updateGtaoMaterial({ radius: 0.55, scale: 1.7 });
+    }
   }
   /** The frame through the composer: the scene into the multisampled buffer, everything after it on the plain one. */
   #renderComposed(dt) {
@@ -471,7 +478,8 @@ export class World {
     c.readBuffer = c.renderTarget1; c.writeBuffer = c.renderTarget2;
     // the scene's depth is resolved out of the multisampled buffer only for the rays, its one reader (godrays.js): at
     // night, in rain or with the rays off that copy (a shader pass under ANGLE, 0.17 ms at 2560 × 1440) is left out
-    c.renderTarget1.resolveDepthBuffer = this.godrays.active;
+    c.renderTarget1.resolveDepthBuffer = this.godrays.active || LOOK.cartoon;
+    this.style?.update(this);
     const u = this.output.uniforms;
     u.tBloom.value = this.bloom.enabled ? this.bloom.texture : null; u.uBloomOn.value = this.bloom.enabled ? 1 : 0;
     c.render(dt);
@@ -550,6 +558,8 @@ export class World {
     // (every quality leaves out what no opening shows; ?cull=0 draws it all, for comparisons)
     this.mobileTier.cull = CULL;
     this.mobileTier.setup(true, { pooled: this.quality !== 'high', lights: this.builtMobile ? 4 : this.quality === 'low' ? 6 : 9, shadows: this.quality === 'medium' });
+    this.bounce?.lampShadows();
+    this.bounce?.invalidate();
     this.#padLights();
     this.#warmUp(); lap('warmup');
     this.#disposeRetired();   // after the new materials took over the shader programs (#clearStatic)
@@ -598,6 +608,7 @@ export class World {
     this.#buildShelves();
     this.mobileTier.refreshShelves();
     this.reflections?.invalidate();
+    this.bounce?.invalidate(); this.bounce?.refreshShadows();
     this.actions.setBasket([...this.actions.basket]);
     this.actions.refreshDisplayTable();
     this.#warmUp();
@@ -1423,9 +1434,9 @@ export class World {
       this.scene.traverse((o) => { if (o.isMesh) { const ms = Array.isArray(o.material) ? o.material : [o.material]; for (const m of ms) if (m) m.needsUpdate = true; } });
     }
     this.bloom.enabled = g.bloom !== false && this.quality !== 'low';
-    this.ao.enabled = this.quality === 'high' && g.ssao !== false && (!this.softwareGL || this.forceAO);
+    this.ao.enabled = this.quality === 'high' && !LOOK.cartoon && g.ssao !== false && (!this.softwareGL || this.forceAO);
     this.godrays.apply(this.quality, g.godrays);   // Lichtstrahlen: half resolution on 'high', a quarter on 'medium', off on 'low'
-    const samples = this.quality === 'low' ? 0 : this.quality === 'medium' ? 2 : 4;
+    const samples = this.quality === 'low' ? (LOOK.style === 'classic' ? 0 : 2) : this.quality === 'medium' ? 2 : 4;
     if (samples !== this.msaa) {
       this.msaa = samples;
       const t = this.composer.renderTarget1;   // (the scene's buffer; the second one is never multisampled, #setupPost)
@@ -1527,6 +1538,7 @@ export class World {
     this.fauna?.dispose();
     this.godrays?.dispose?.();
     this.reflections?.dispose?.();
+    this.bounce?.dispose();
     this.shadowWarmTarget?.dispose?.();
     this.composer?.dispose?.();
     this.renderer.dispose();
@@ -1598,6 +1610,7 @@ export class World {
       this.sky.frame(dt);
       this.env.update(dt, this.camera);
       this.reflections?.frame(dt);
+      this.bounce?.frame(dt);
     }
     // ('mobile': out of view behind the walls the animals live on without being posed, mobile.js)
     const posed = this.mobileTier.posed;
@@ -1647,7 +1660,7 @@ export class World {
     // (and outside at night the eye opens up: environment.js nightEye)
     const adapt = (1 - Math.pow(this.env?.daylight ?? 0, 1.6) * (0.18 + 0.2 * inHall)) * (this.env?.nightEye?.(this.camera.position) ?? 1);
     this.exposureNow = lerp(this.exposureNow ?? adapt, adapt, Math.min(1, dt * 1.5));
-    this.renderer.toneMappingExposure = (this.baseExposure ?? 0.94) * this.exposureNow;
+    this.renderer.toneMappingExposure = (this.baseExposure ?? 0.94) * this.exposureNow * (LOOK.cartoon ? 1.5 : LOOK.realistic ? 0.95 : 1);
     this.cinema.update(dt);
     this.actions.update(dt);
     // a little more bloom in the golden hour; the trees' shadow map, the rays and the motes (godrays.js)
@@ -1669,7 +1682,7 @@ export class World {
     return out;
   }
   /** Drawn through the composer (bloom, AO or the god rays), or straight onto the canvas. */
-  #composed() { return this.bloom.enabled || this.ao.enabled || this.godrays.wanted; }
+  #composed() { return this.bloom.enabled || this.ao.enabled || this.godrays.wanted || LOOK.style !== 'classic'; }
 }
 
 export { HALL, PASSAGE, ROOM, ROOM_H };

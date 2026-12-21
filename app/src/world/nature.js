@@ -6,6 +6,7 @@
 // All garden materials are MeshStandardMaterials patched in onBeforeCompile. Materials of one kind share a single
 // shader program (customProgramCacheKey), whatever texture they carry: one compile per kind, not per species.
 import * as THREE from 'three';
+import { LOOK } from './styles.js';
 import './light-loop.js';   // (first: the lamps' loop in three's lighting chunk, before anything copies it)
 import { seeded } from './geo.js';
 import { plankTexture } from './textures.js';
@@ -147,6 +148,7 @@ const LIGHTS_WITHOUT_POINTS = (() => {
 export function natureMaterial(kind, params = {}, extra = {}) {
   const mat = new THREE.MeshStandardMaterial({ roughness: 0.85, metalness: 0, ...params });
   mat.userData.nature = kind;
+  if (LOOK.realistic) mat.defines.COZY_GARDEN = '';   // (its light is the sky's, not the room's: styles.js)
   const extraUniforms = extra.uniforms || {};
   NATURE.uNatNoise.value ||= noiseTexture();
   NATURE.uLitterTex.value ||= litterTexture();
