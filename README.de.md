@@ -21,7 +21,7 @@ mit freien Büchern, ein eingebauter Lesebrowser, ein Plattenspieler mit ruhiger
 Schachtisch mit Stockfish und Taktikaufgaben sowie zwei Computer am Eingang mit Katalog, Statistik und Spielen.
 Alles lässt sich mit Tastatur und Maus oder mit einem Controller bedienen.
 
-## Noch nicht veröffentlicht
+## Neu in 0.11.0
 
 * **Grafikstil**: Unter *Einstellungen → Allgemein* wählst du zwischen Klassisch, Cartoon und Realistisch. Die Qualität
   „Automatisch“ misst, was der Rechner schafft, und gezeichnet wird nur, was zu sehen ist.

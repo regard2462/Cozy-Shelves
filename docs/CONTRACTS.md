@@ -592,7 +592,7 @@ Wahrscheinlichkeit, dass alle 64 Felder stimmen; gelb sind Felder unter 0,8. Aus
 `{ id, rects }` gilt weiter. Test-Hook `window.__lastRecognition = { via: 'worker'|'page', ms }`. Neu üben lässt sich
 das Netz mit `build/chess-net/`.
 
-## Grafikstil, Wände, Schriften, 3D-Schach (nach 0.10.5)
+## Grafikstil, Wände, Schriften, 3D-Schach (ab 0.11)
 * `settings.graphics.style`: `classic`, `cartoon`, `realistic`; `graphics.quality` kennt zusätzlich `auto`.
 * `settings.posters`: Liste der Bilder an den Wänden (`core/poster-math.js`, `world/posters.js`, Panel `posters`), die Bilddaten
   liegen in `core/poster-store.js`. Panel `browse`: Stöbern (`ui/browse.js`).

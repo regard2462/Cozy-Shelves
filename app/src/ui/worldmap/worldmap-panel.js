@@ -112,6 +112,19 @@ export async function mount(container, ctx, params = {}) {
   if (!container.isConnected) { sv.destroy(); return { unmount() {} }; }
   state.remove();
 
+  // How far (px, to the right) the legend or the zoom buttons still have to slide (the transition of `left` or `right`,
+  // worldmap.css): the names keep clear of the whole way at once, not only when the slide has ended, which takes a second
+  // and more on a slow computer.
+  const slideLeft = (el) => {
+    // measured with the transition set to its end for the moment (its keyframes only say "calc(50% - 212px)")
+    const on = (el.getAnimations?.() || []).filter((a) => (a.transitionProperty === 'left' || a.transitionProperty === 'right') && a.playState === 'running');
+    if (!on.length) return 0;
+    const now = el.getBoundingClientRect().left, at = on.map((a) => a.currentTime);
+    for (const a of on) a.currentTime = a.effect.getComputedTiming().endTime - 0.01;
+    const end = el.getBoundingClientRect().left;
+    on.forEach((a, k) => { a.currentTime = at[k]; });
+    return end - now;
+  };
   view = new OsmView(mapEl, data, {
     dark: isDark(), mode,
     // the views colour the atlas only: in the streets of the tiles the switch would do nothing
@@ -119,7 +132,10 @@ export async function mount(container, ctx, params = {}) {
     // the names of the atlas keep clear of the legend, the zoom buttons and the card (boxes in the map's px)
     reserved: () => {
       const b = mapEl.getBoundingClientRect();
-      return [legend, zoomBox, card].filter((el) => el && !el.hidden && el.offsetParent).map((el) => { const r = el.getBoundingClientRect(); return [r.left - b.left - 4, r.top - b.top - 4, r.right - b.left + 4, r.bottom - b.top + 4]; });
+      return [legend, zoomBox, card].filter((el) => el && !el.hidden && el.offsetParent).map((el) => {
+        const r = el.getBoundingClientRect(), dx = slideLeft(el);
+        return [r.left + Math.min(0, dx) - b.left - 4, r.top - b.top - 4, r.right + Math.max(0, dx) - b.left + 4, r.bottom - b.top + 4];
+      });
     },
     onHover: (hit, e) => showTip(hit, e),
     // no tile came and several failed: no connection (or OpenStreetMap unreachable)
