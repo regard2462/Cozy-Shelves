@@ -40,7 +40,7 @@ export default {
   'settings.reading': 'Lesen & Vorlesen',
   'settings.library': 'Bücherordner',
   'settings.quality': 'Qualität',
-  'settings.quality.mobile': 'mobil', 'settings.quality.low': 'niedrig', 'settings.quality.medium': 'mittel', 'settings.quality.high': 'hoch',
+  'settings.quality.auto': 'automatisch', 'settings.quality.mobile': 'mobil', 'settings.quality.low': 'niedrig', 'settings.quality.medium': 'mittel', 'settings.quality.high': 'hoch',
   'settings.bloom': 'Weiches Leuchten (Bloom)',
   'settings.shadows': 'Schatten',
   'settings.godrays': 'Lichtstrahlen',

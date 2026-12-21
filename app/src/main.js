@@ -100,7 +100,9 @@ async function main() {
 
   // world (its floor asks for the boards' texture at once: the pictures of the rooms first, texture-store.js)
   await textureStore.ready();
-  if (STYLES.includes(qp.get('style'))) state.settings.graphics = { ...state.settings.graphics, style: qp.get('style') };
+  const styleGiven = STYLES.includes(qp.get('style'));
+  if (styleGiven) state.settings.graphics = { ...state.settings.graphics, style: qp.get('style') };
+  drawnStyle = styleGiven ? null : styleOf(state.settings);
   applyRenderStyle(styleOf(state.settings));   // (before the first shader: world/styles.js)
   world = new World($('#world'), {
     // the quality 'mobile' draws without multisampling (the canvas keeps what it was made with until the next start)
@@ -244,8 +246,7 @@ async function main() {
   watchGpu();
   watchErrors();
   // no books folder yet (the first start, or every folder removed): the welcome card asks for one (ui/welcome.js)
-  if (!(state.settings.folders || []).length) openPanel('welcome', {}, ctx);
-  else resumeAfterGpu();
+  if (!resumeAfterGpu() && !(state.settings.folders || []).length) openPanel('welcome', {}, ctx);
 }
 
 // ---- after the graphics process ended ----------------------------------------------------------------------------------
@@ -268,22 +269,37 @@ function restartAfterGpu() {
   let last = 0;
   try { last = +sessionStorage.getItem('lesesaal.gpuRestartAt') || 0; } catch {}
   if (Date.now() - last < 60000) { console.warn('[main] the graphics failed again within a minute: no new start'); return; }
+  try { sessionStorage.setItem('lesesaal.gpuRestartAt', String(Date.now())); } catch {}
+  restartWindow();
+}
+/** The window is built again with the player where they stand; `more` tells resumeAfterGpu why. */
+function restartWindow(more = {}) {
   const p = world.player;
-  try {
-    sessionStorage.setItem('lesesaal.gpuRestartAt', String(Date.now()));
-    sessionStorage.setItem('lesesaal.gpuRestart', JSON.stringify({ entered: !!state.entered, pose: [p.position.x, p.position.z, p.yaw, p.pitch, p.ground] }));
-  } catch {}
+  try { sessionStorage.setItem('lesesaal.gpuRestart', JSON.stringify({ entered: !!state.entered, pose: [p.position.x, p.position.z, p.yaw, p.pitch, p.ground], ...more })); } catch {}
   location.reload();
+}
+// Another look (settings.graphics.style) changes every shader and most textures (world/styles.js): the window is built
+// again, which takes as long as a start, and the settings open where the look was chosen.
+let drawnStyle = null, restarting = false;
+function followStyle(s) {
+  if (!drawnStyle || restarting || styleOf(s) === drawnStyle) return;
+  restarting = true;
+  $('#loading').textContent = tr({ de: 'Der Lesesaal wird neu gezeichnet …', en: 'Redrawing the library …' });
+  $('#loading').classList.remove('hidden'); $('#fade').classList.remove('hidden');
+  setTimeout(() => restartWindow({ style: true }), 900);
 }
 function resumeAfterGpu() {
   let saved = null;
   try { saved = JSON.parse(sessionStorage.getItem('lesesaal.gpuRestart') || 'null'); sessionStorage.removeItem('lesesaal.gpuRestart'); } catch {}
-  if (!saved?.entered) return;
+  if (!saved) return false;
+  if (!saved.entered) { if (saved.style) openPanel('settings', { section: 'graphics' }, ctx); return !!saved.style; }
   closeAllPanels();
   enterLibrary();
   const [x, z, yaw, pitch, ground] = saved.pose || [];
   if ([x, z, yaw].every(Number.isFinite)) world.player.setPose(x, z, yaw, Number.isFinite(pitch) ? pitch : 0, Number.isFinite(ground) ? ground : undefined);
+  if (saved.style) { openPanel('settings', { section: 'graphics' }, ctx); return true; }
   toast(tr({ de: 'Die Grafik war kurz unterbrochen. Die Welt ist neu aufgebaut.', en: 'The graphics were interrupted for a moment. The world has been rebuilt.' }));
+  return true;
 }
 
 // ---- errors on record -----------------------------------------------------------------------------------------------------
@@ -473,6 +489,7 @@ function bindBus() {
   // at once: the shelf is rebuilt while the reader fades out (the fade runs on the compositor and stays smooth)
   bus.on('reader:closed', ({ id, currentPageText }) => { if (id) { world.actions.markOpen(id, currentPageText); noteRecent(id, { now: true }); } });
   bus.on('world:department', (name) => setDepartment(name));
+  bus.on('graphics:measure', () => { const auto = startAuto(null, world.gpuName, navigator.hardwareConcurrency || 8); world.resetFrameStats(); api.settings.set({ graphics: { auto: { ...auto, failed: [] } } }).catch(() => {}); });
   bus.on('gallery:hang', ({ url, slot }) => { world.actions.hangPainting(url, slot); toast(t('hud.hung')); });
   bus.on('painting:saved', ({ url }) => world.actions.setEaselImage(url));
   // the easel shows the watercolour painted last (a plain white canvas before the first one)
@@ -648,9 +665,12 @@ function bindKeys() {
 }
 
 function onSettingsChanged(s) {
+  // the quality "Automatisch" chosen for the first time: the graphics chip says where to begin
+  if (s.graphics?.quality === 'auto' && !s.graphics.auto && world) { bus.emit('graphics:measure'); }
   applyTheme(themeOf(s));
   i18n.setLanguage(s.language || 'de');
   world.applySettings(effectiveSettings(s));
+  followStyle(s);
   audio.setVolumes?.({ music: s.audio?.music, ambient: s.audio?.ambient, sfx: s.audio?.sfx });
   if (s.paintings?.mode !== lastPaintingsMode) { lastPaintingsMode = s.paintings?.mode; loadPaintings(s, api).then((list) => world.actions.setPaintings(list, s.paintings?.mode || 'impressionist')); }
   hud.refresh();

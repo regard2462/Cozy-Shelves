@@ -40,7 +40,7 @@ export default {
   'settings.reading': 'Reading & read-aloud',
   'settings.library': 'Book folders',
   'settings.quality': 'Quality',
-  'settings.quality.mobile': 'mobile', 'settings.quality.low': 'low', 'settings.quality.medium': 'medium', 'settings.quality.high': 'high',
+  'settings.quality.auto': 'automatic', 'settings.quality.mobile': 'mobile', 'settings.quality.low': 'low', 'settings.quality.medium': 'medium', 'settings.quality.high': 'high',
   'settings.bloom': 'Soft glow (bloom)',
   'settings.shadows': 'Shadows',
   'settings.godrays': 'Light rays',

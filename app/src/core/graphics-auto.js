@@ -2,7 +2,7 @@
 // Pure (no three.js, no DOM): main.js feeds it, app/src/ui/__tests__ checks it.
 //   settings.graphics.quality 'auto'      the choice
 //   settings.graphics.auto                what was found out: { tier: 'high'|'medium'|'low', scale: 0.6 … 1, gpu, wins }
-// World knows only the concrete presets: effectiveGraphics() turns the settings into what World#applySettings gets.
+// World knows only the concrete presets: effectiveSettings() turns the settings into what World#applySettings gets.
 export const TIERS = ['low', 'medium', 'high'];
 export const SCALES = [1, 0.85, 0.7, 0.6];
 

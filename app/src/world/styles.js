@@ -5,7 +5,7 @@
 //                more relief in wood, fabric and plaster, a camera's tone curve
 // A style is chosen once per start: applyRenderStyle() patches three's shader chunks before any program is built, so a
 // style costs nothing while another one is on, and every material of the world follows without knowing of it. Another
-// style in the settings builds the page anew and puts the player back (main.js restyle).
+// style in the settings builds the page anew and puts the player back (main.js followStyle).
 //   cartoon    no ambient occlusion pass, no normal maps: it is the lighter one of the three; the lines come from the
 //              depth of the scene in the output pass
 //   realistic  RoomBounce photographs the room the eye is in (one side per frame, again when its light changes) and
@@ -221,7 +221,7 @@ export class RoomBounce {
     const hall = p.z > (HALL.z0 + ROOM.z1) / 2;
     let lamps = 0; for (const l of w.lamps) lamps += l.light.intensity > 0.01 ? l.base * (l.hall ? 1 - (w.cinema?.hallDim || 0) : 1) : 0;
     const s = w.settings.light || {};
-    const key = [hall, Math.round((env.daylight || 0) * 10), Math.round((env.golden || 0) * 5), lamps.toFixed(0), Math.round((w.lampSwitch?.level?.() ?? 1) * 10), s.brightness, s.warmth, this.version].join('|');
+    const key = [hall, Math.round((env.daylight || 0) * 10), Math.round((env.golden || 0) * 5), lamps.toFixed(0), [...(w.lampSwitch?.off || [])].join(), s.brightness, s.warmth, this.version].join('|');
     if (key === this.key) return;
     this.key = key; this.room = hall ? rooms().hall : rooms().room;
     this.cam.position.set(...this.room.centre); this.cam.updateMatrixWorld(true);

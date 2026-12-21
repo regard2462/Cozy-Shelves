@@ -11,6 +11,7 @@ import { skyRows } from './settings-sky.js';
 import { fulltextRows } from './search/search-settings.js';
 import { calibreSettingsRows } from './calibre-settings.js';
 import { PREFERENCES, preferenceOf } from '../media/quality.js';
+import { STYLES, STYLE_LABELS, styleOf } from '../world/styles.js';
 import { FLOOR_STYLES, FLOOR_LABELS, FLOOR_SWATCH, floorStyleOf, floorPreview, floorPainting } from '../world/floor-styles.js';
 import { coverSettingsRows } from './cover-settings.js';
 import { soundSwitchRows } from './sound-settings.js';
@@ -29,6 +30,13 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, Number.isFinite(+v) ? +v 
 /** the gallery used to write 'none' where everything else expects 'off' */
 const paintingMode = (m) => (m === 'none' ? 'off' : (m || 'impressionist'));
 // the small support link at the end of Allgemein; it opens in the system's browser (api.app.openExternal)
+// three little pictures of a room: soft, with ink lines, with light and shadow
+const swatch = (wall, floor, sofa, extra) => `<svg viewBox="0 0 84 52" preserveAspectRatio="xMidYMid slice"><rect width="84" height="52" fill="${wall}"/><rect y="34" width="84" height="18" fill="${floor}"/>${extra[0] || ''}<g ${extra[1] || ''}><rect x="12" y="25" width="34" height="9" rx="3" fill="${sofa}"/><rect x="9" y="30" width="40" height="9" rx="3" fill="${sofa}"/><rect x="60" y="16" width="14" height="22" fill="#a9743f"/><path d="M60 23h14M60 30h14"/><rect x="20" y="7" width="15" height="11" fill="#7fae8a"/></g>${extra[2] || ''}</svg>`;
+const STYLE_SWATCH = {
+  classic: swatch('#e6d8c4', '#b98d5f', '#b5533a', ['', 'stroke="#7d5327" stroke-width=".6"']),
+  cartoon: swatch('#ffe2ae', '#f0a848', '#f04a2c', ['', 'stroke="#3a2030" stroke-width="1.7" stroke-linejoin="round"', '<path d="M14 28h9" stroke="#ffb09a" stroke-width="2" stroke-linecap="round"/>']),
+  realistic: swatch('url(#sw-w)', 'url(#sw-f)', 'url(#sw-s)', ['<defs><radialGradient id="sw-w" cx=".5" cy="0" r="1"><stop stop-color="#f6e3c2"/><stop offset="1" stop-color="#6e5a48"/></radialGradient><linearGradient id="sw-f" x2="0" y2="1"><stop stop-color="#6d4a2e"/><stop offset="1" stop-color="#a87a50"/></linearGradient><linearGradient id="sw-s" x2="0" y2="1"><stop stop-color="#b9543a"/><stop offset="1" stop-color="#5a2013"/></linearGradient></defs><ellipse cx="31" cy="41" rx="26" ry="3.4" fill="#000" opacity=".38"/><ellipse cx="69" cy="39" rx="12" ry="2.4" fill="#000" opacity=".34"/>', 'stroke="#2e1c10" stroke-width=".3"']),
+};
 const COFFEE_URL = 'https://buymeacoffee.com/regard2462';
 const COFFEE_CUP = '<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5 9h11v5a5 5 0 0 1-5 5h-1a5 5 0 0 1-5-5z" fill="currentColor"/><path d="M16 10.5h1.5a2.5 2.5 0 0 1 0 5H16"/><path d="M8.5 3.5c-.7 1 .7 1.5 0 2.5M12 3.5c-.7 1 .7 1.5 0 2.5"/></svg>';
 
@@ -155,6 +163,27 @@ export async function mount(container, ctx, params = {}) {
     return h('div.setting.setting-floors', h('label', label, h('span.setting-hint', tr({ de: 'Halle, Durchgang und Bücherzimmer', en: 'Hall, passage and book room' }))), el);
   };
 
+  /** Grafikstil: classic, cartoon or realistic. Another look rebuilds the window (main.js followStyle). */
+  const stylePicker = () => {
+    const label = tr({ de: 'Grafikstil', en: 'Art style' });
+    const el = h('div.style-pick', { role: 'radiogroup', 'aria-label': label });
+    for (const k of STYLES) {
+      const on = styleOf(s) === k;
+      el.appendChild(h('button.style-opt', { type: 'button', role: 'radio', 'aria-checked': on ? 'true' : 'false', class: on ? 'on' : '', dataset: { style: k },
+        onclick: () => { if (styleOf(s) !== k) set({ graphics: { style: k } }).then(render); } },
+      h('span.style-swatch', { 'aria-hidden': 'true', html: STYLE_SWATCH[k] }), h('span.style-name', tr(STYLE_LABELS[k]))));
+    }
+    return h('div.setting.setting-styles', h('label', label, h('span.setting-hint', tr({ de: 'Der Raum wird dafür neu geladen. Realistisch braucht die stärkste Grafikkarte.', en: 'The room is loaded again for it. Realistic needs the strongest graphics card.' }))), el);
+  };
+  /** Under the quality 'auto': what this computer got, and a button that finds it out anew. */
+  const autoRow = () => {
+    const g = s.graphics || {};
+    if ((g.quality || 'auto') !== 'auto') return null;
+    const now = g.auto?.tier ? `${t('settings.quality.' + g.auto.tier)}${(g.auto.scale || 1) < 1 ? `, ${Math.round(g.auto.scale * 100)} % ${tr({ de: 'Auflösung', en: 'resolution' })}` : ''}` : t('settings.quality.medium');
+    return h('div.setting', h('label', tr({ de: `Zurzeit: ${now}`, en: `At the moment: ${now}` }), h('span.setting-hint', tr({ de: 'Cozy Shelves misst die Bildrate und wählt, was dieser Computer flüssig zeichnet', en: 'Cozy Shelves measures the frame rate and picks what this computer draws smoothly' }))),
+      h('button.btn.small', { onclick: () => { bus.emit('graphics:measure'); setTimeout(render, 300); } }, tr({ de: 'Neu messen', en: 'Measure again' })));
+  };
+
   const note = (text) => h('p.settings-note.small.muted', text);
   const groupTitle = (text) => h('h3.settings-group', text);
   /** About: the version and a quiet "Buy me a coffee" link, nothing that asks twice */
@@ -218,8 +247,10 @@ export async function mount(container, ctx, params = {}) {
 
     graphics: () => [
       groupTitle(tr({ de: 'Bild', en: 'Image' })),
-      seg(t('settings.quality'), [['mobile', t('settings.quality.mobile')], ['low', t('settings.quality.low')], ['medium', t('settings.quality.medium')], ['high', t('settings.quality.high')]],
-        () => s.graphics?.quality || 'high', (v) => set({ graphics: { quality: v } }).then(render)),
+      stylePicker(),
+      seg(t('settings.quality'), [['auto', t('settings.quality.auto')], ['mobile', t('settings.quality.mobile')], ['low', t('settings.quality.low')], ['medium', t('settings.quality.medium')], ['high', t('settings.quality.high')]],
+        () => s.graphics?.quality || 'auto', (v) => set({ graphics: { quality: v } }).then(render)),
+      autoRow(),
       // (world.js MOBILE_PIXELS: the budget the resolution scales)
       s.graphics?.quality === 'mobile' ? note(tr({ de: 'Mobil ist für Handys und Tablets gedacht: weniger Bildpunkte, weniger Lampenlichter, Bäume in der Ferne einfacher, keine Schatten und kein Leuchten. Die Renderauflösung verändert die Zahl der Bildpunkte. Die Kantenglättung ändert sich erst beim nächsten Start.', en: 'Mobile is meant for phones and tablets: fewer pixels, fewer lamp lights, simpler trees in the distance, no shadows and no glow. The render resolution changes the number of pixels. Edge smoothing changes at the next start.' })) : null,
       toggle(t('settings.shadows'), () => s.graphics?.shadows !== false, (v) => set({ graphics: { shadows: v } }),
@@ -229,9 +260,11 @@ export async function mount(container, ctx, params = {}) {
       toggle(t('settings.godrays'), () => s.graphics?.godrays !== false, (v) => set({ graphics: { godrays: v } }),
         { hint: tr({ de: 'Sonnenlicht in Staub und Dunst, ab Qualität Mittel und mit Schatten', en: 'sunlight in dust and haze, from medium quality with shadows' }) }),
       slider(t('settings.resolution'), () => clamp(s.graphics?.resolutionScale ?? 1, 0.5, 1.5), debounced((v) => set({ graphics: { resolutionScale: v } }), 400), { min: 0.5, max: 1.5, step: 0.05 }),
-      // the frame cap: a phone starts at 30 (core/api-web.js), everything else draws at the display's rate
+      // the frame cap: a phone starts at 30 (core/api-web.js), everything else at 60
       seg(t('settings.frameCap'), [['0', t('settings.frameCap.display')], ['30', '30'], ['60', '60']],
-        () => String([30, 60].includes(+s.graphics?.frameCap) ? +s.graphics.frameCap : 0), (v) => set({ graphics: { frameCap: +v } })),
+        () => String([0, 30, 60].includes(+(s.graphics?.frameCap ?? 60)) ? +(s.graphics?.frameCap ?? 60) : 60), (v) => set({ graphics: { frameCap: +v } })),
+      toggle(tr({ de: 'Strom sparen', en: 'Save power' }), () => s.graphics?.saver !== false, (v) => set({ graphics: { saver: v } }),
+        { hint: tr({ de: 'Weniger Bilder pro Sekunde, wenn du stillsitzt oder ein anderes Fenster benutzt', en: 'fewer frames per second while you sit still or use another window' }) }),
 
       groupTitle(tr({ de: 'Licht', en: 'Light' })),
       slider(t('settings.brightness'), () => clamp(s.light?.brightness ?? 1, BRIGHT_MIN, BRIGHT_MAX), debounced((v) => set({ light: { brightness: v } }), 120),
