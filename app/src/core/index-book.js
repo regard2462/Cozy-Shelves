@@ -1,5 +1,5 @@
 // What the indexer reads out of a book: metadata, the cover (or a title card), the page count and a text sample.
-// foliate-js for EPUB/MOBI/AZW3/FB2/CBZ, pdf.js for PDF, the DOM for HTML and Markdown. Shared by the hidden indexer
+// foliate-js for EPUB/MOBI/AZW3/FB2/CBZ/DJVU, pdf.js for PDF, the DOM for HTML and Markdown. Shared by the hidden indexer
 // window of the desktop (app/src/indexer.js, the book comes as a book:// URL) and the browser version
 // (app/src/web/web-library.js, the book comes as a File). Also decodes and measures pictures for the cover search.
 import { makeTypographicCover, averageColor } from './cover-art.js';
@@ -7,7 +7,7 @@ import { pageStats, coverBox, gridOf, trimBox } from '../../../electron/library/
 
 // app/vendor/foliate-js/ next to the page (index.html, indexer.html and the web build share the layout)
 const VENDOR = new URL('vendor/foliate-js/', document.baseURI).href;
-export const FOLIATE_FORMATS = ['epub', 'mobi', 'azw3', 'fb2', 'fbz', 'cbz'];
+export const FOLIATE_FORMATS = ['epub', 'mobi', 'azw3', 'fb2', 'fbz', 'cbz', 'djvu'];
 
 let foliate, pdfjs;
 export async function getFoliate() {
@@ -97,7 +97,7 @@ async function indexFoliate(job) {
     } catch (e) { /* ignore */ }
   }
   text = text.replace(/\s+/g, ' ').trim().slice(0, 16000);
-  const pageCount = book.pageList?.length || (book.sections ? Math.round(book.sections.reduce((a, s) => a + (s.size || 0), 0) / 1800) : null);
+  const pageCount = book.pageCount || book.pageList?.length || (book.sections ? Math.round(book.sections.reduce((a, s) => a + (s.size || 0), 0) / 1800) : null);
   if (!cover) cover = await makeTypographicCover(metadata.title || job.name, metadata.author, job.id);
   book.destroy?.();
   return { metadata, pageCount, textSample: text, cover: cover?.dataUrl || null, coverColor: cover?.color || null, coverGenerated: !!cover?.generated, coverStats: cover?.stats || null };

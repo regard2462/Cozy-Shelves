@@ -51,7 +51,7 @@ const MIN_HEIGHT = 300;                        // a cover must be at least that 
 const COVER_PX = 900;                          // the stored cover: a JPEG at most this tall (the big card on a 1440p screen)
 // Only books are looked up: the formats books come in, and a PDF of book length. The title of a letter, an invoice or
 // the reader's own notes (DOCX, text, Markdown, a short PDF) never goes to a catalogue or a search engine.
-const BOOK_FORMATS = new Set(['pdf', 'epub', 'mobi', 'azw3', 'fb2', 'cbz']);
+const BOOK_FORMATS = new Set(['pdf', 'epub', 'mobi', 'azw3', 'fb2', 'cbz', 'djvu']);
 const MIN_PAGES = 24;
 const CACHE_MS = 6 * 3600e3;                   // search results kept for the choice in the book info
 const CACHE_DDG = 8, CACHE_PICK = 24;          // books whose results are kept (least recently used go first)

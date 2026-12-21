@@ -39,6 +39,7 @@
     "chess.js": "^1.4.0",
     "chessground": "^9.2.1",
     "chokidar": "^5.0.0",
+    "djvu-rs": "^0.46.0",
     "hls.js": "^1.7.3",
     "hyphen": "^1.14.1",
     "jsdom": "^30.0.1",

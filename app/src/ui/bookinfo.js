@@ -9,7 +9,7 @@ import { markRead } from './shelves.js';
 import { createCoverPicker } from './cover-picker.js';
 import { has } from '../core/platform.js';
 
-const FORMAT_LABEL = { pdf: 'PDF', epub: 'EPUB', mobi: 'MOBI', azw3: 'AZW3', fb2: 'FB2', cbz: 'CBZ', txt: 'TXT', md: 'Markdown', html: 'HTML', docx: 'Word', rtf: 'RTF' };
+const FORMAT_LABEL = { pdf: 'PDF', epub: 'EPUB', mobi: 'MOBI', azw3: 'AZW3', fb2: 'FB2', cbz: 'CBZ', djvu: 'DjVu', txt: 'TXT', md: 'Markdown', html: 'HTML', docx: 'Word', rtf: 'RTF' };
 const LANG_LABEL = { de: { de: 'Deutsch', en: 'German' }, en: { de: 'Englisch', en: 'English' }, fr: { de: 'Französisch', en: 'French' }, es: { de: 'Spanisch', en: 'Spanish' }, it: { de: 'Italienisch', en: 'Italian' } };
 
 export async function mount(container, ctx, params = {}) {

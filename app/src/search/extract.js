@@ -10,7 +10,7 @@ import { domPieces } from './dom-text.js';
 import { makeTextBook } from '../ui/reader/text-book.js';
 
 const VENDOR = new URL('../vendor/foliate-js/', import.meta.url).href;
-const FOLIATE = new Set(['epub', 'mobi', 'azw3', 'fb2', 'fbz', 'cbz']);
+const FOLIATE = new Set(['epub', 'mobi', 'azw3', 'fb2', 'fbz', 'cbz', 'djvu']);
 const CHUNK_MIN = 1500, CHUNK_MAX = 2600;   // characters per unit of a flowing book
 const BATCH_UNITS = 24, BATCH_CHARS = 120000, BATCH_PAGES = 25;
 const LOC_SIZE = 1500;                      // foliate's size of a "location" (the reader's "Position x von y")

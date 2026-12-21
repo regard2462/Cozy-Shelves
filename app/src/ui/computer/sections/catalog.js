@@ -5,7 +5,7 @@ import { h, clear } from '../../../core/dom.js';
 import { keyList, fmtDate, fmtTime, isEditable, btn, input, select, T, Tn, notice, icon, cover, progress } from '../terminal.js';
 import { has } from '../../../core/platform.js';
 
-const FORMATS = ['pdf', 'epub', 'mobi', 'azw3', 'fb2', 'cbz', 'txt', 'md', 'html', 'docx'];
+const FORMATS = ['pdf', 'epub', 'mobi', 'azw3', 'fb2', 'cbz', 'djvu', 'txt', 'md', 'html', 'docx'];
 const DEFAULTS = { q: '', mode: 'meta', dept: 'all', fmt: 'all', status: 'all', sort: 'title', dir: 'asc' };
 /** the natural direction of each sort key (a second click on the column reverses it) */
 const NATURAL = { title: 'asc', author: 'asc', dept: 'asc', format: 'asc', pages: 'desc', progress: 'desc', lastRead: 'desc', added: 'desc' };

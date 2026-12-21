@@ -199,7 +199,7 @@ class Folders(context: Context) {
     private val MIME = mapOf(
       "epub" to "application/epub+zip", "pdf" to "application/pdf", "mobi" to "application/x-mobipocket-ebook",
       "azw" to "application/vnd.amazon.ebook", "azw3" to "application/vnd.amazon.ebook", "fb2" to "application/x-fictionbook+xml",
-      "cbz" to "application/vnd.comicbook+zip", "txt" to "text/plain", "md" to "text/markdown", "html" to "text/html",
+      "cbz" to "application/vnd.comicbook+zip", "djvu" to "image/vnd.djvu", "txt" to "text/plain", "md" to "text/markdown", "html" to "text/html",
       "htm" to "text/html", "xhtml" to "application/xhtml+xml",
     )
     fun mimeOf(name: String): String {

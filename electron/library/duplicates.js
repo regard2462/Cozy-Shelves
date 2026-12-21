@@ -165,7 +165,7 @@ function findDuplicates(books) {
 }
 
 /** EPUB before PDF before the rest: the order in which a copy is preferred for the shelf. */
-const FORMAT_RANK = { epub: 0, pdf: 1, azw3: 2, mobi: 3, fb2: 4, cbz: 5, docx: 6, html: 7, md: 8, rtf: 9, txt: 10 };
+const FORMAT_RANK = { epub: 0, pdf: 1, azw3: 2, mobi: 3, fb2: 4, cbz: 5, djvu: 5, docx: 6, html: 7, md: 8, rtf: 9, txt: 10 };
 const rankOf = (b) => FORMAT_RANK[b?.format] ?? 11;
 const reading = (b) => ((Number(b?.progress) || 0) > 0.005 || (Number(b?.readingSeconds) || 0) > 0 || !!b?.finishedAt ? 1 : 0);
 /**

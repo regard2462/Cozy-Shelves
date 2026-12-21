@@ -8,8 +8,8 @@ const { DEFAULT_DEPARTMENT, departmentById, departmentOrder, legacyDepartmentId 
 const { normalizeLanguage } = require('./language');
 const { isFinished } = require('./reading-log');
 
-const BOOK_EXT = new Set(['.pdf', '.epub', '.mobi', '.azw', '.azw3', '.azw4', '.prc', '.kf8', '.fb2', '.fbz', '.cbz', '.txt', '.md', '.markdown', '.html', '.htm', '.xhtml', '.docx', '.rtf']);
-const FORMAT_OF = (ext) => ({ '.markdown': 'md', '.htm': 'html', '.xhtml': 'html', '.azw': 'mobi', '.azw4': 'azw3', '.prc': 'mobi', '.kf8': 'azw3' }[ext] || ext.slice(1));
+const BOOK_EXT = new Set(['.pdf', '.epub', '.mobi', '.azw', '.azw3', '.azw4', '.prc', '.kf8', '.fb2', '.fbz', '.cbz', '.djvu', '.djv', '.txt', '.md', '.markdown', '.html', '.htm', '.xhtml', '.docx', '.rtf']);
+const FORMAT_OF = (ext) => ({ '.markdown': 'md', '.htm': 'html', '.xhtml': 'html', '.azw': 'mobi', '.azw4': 'azw3', '.prc': 'mobi', '.kf8': 'azw3', '.djv': 'djvu' }[ext] || ext.slice(1));
 
 const MAX_DEPTH = 8;                          // folder depth: scanner and watcher share it
 const IGNORE_DIRS = new Set(['node_modules', '$RECYCLE.BIN', 'System Volume Information']);

@@ -17,6 +17,12 @@ const isPDF = async file => {
         && arr[4] === 0x2d
 }
 
+// Cozy Shelves: 'AT&TFORM' and then DJVU (one page) or DJVM (a bundle of pages)
+const isDJVU = async file => {
+    const s = String.fromCharCode(...new Uint8Array(await file.slice(0, 16).arrayBuffer()))
+    return s.startsWith('AT&TFORM') && (s.endsWith('DJVU') || s.endsWith('DJVM'))
+}
+
 const isCBZ = ({ name, type }) =>
     type === 'application/vnd.comicbook+zip' || name.endsWith('.cbz')
 
@@ -106,6 +112,10 @@ export const makeBook = async file => {
     else if (await isPDF(file)) {
         const { makePDF } = await import('./pdf.js')
         book = await makePDF(file)
+    }
+    else if (await isDJVU(file)) {
+        const { makeDJVU } = await import('./djvu.js')
+        book = await makeDJVU(file)
     }
     else {
         const { isMOBI, MOBI } = await import('./mobi.js')

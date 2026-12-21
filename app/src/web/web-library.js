@@ -447,7 +447,7 @@ export class WebLibrary {
     const b = this.books[id];
     const file = await this.fileOf(id);
     if (!b || !file) return null;
-    if (['epub', 'pdf', 'mobi', 'azw', 'azw3', 'cbz', 'docx', 'rtf'].includes(b.format)) return null;
+    if (['epub', 'pdf', 'mobi', 'azw', 'azw3', 'cbz', 'djvu', 'docx', 'rtf'].includes(b.format)) return null;
     const text = await file.text();
     if (text.slice(0, 4096).includes('\0')) return null;
     if (b.format === 'md') { try { const { marked } = await import('marked'); return { html: marked.parse(text), title: b.title }; } catch { return { text, title: b.title }; } }

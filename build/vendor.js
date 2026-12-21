@@ -97,4 +97,8 @@ const foliateSrc = path.join(root, 'vendor-src', 'foliate-js');
 if (fs.existsSync(foliateSrc)) copy(foliateSrc, path.join(out, 'foliate-js'));
 else console.warn('WARNING: vendor-src/foliate-js is missing - EPUB/PDF reading will not work.');
 
+// djvu-rs (DjVu pages, WebAssembly) goes beside foliate's own vendor files (vendor-src/foliate-js/djvu-worker.js)
+const djvu = (s) => fs.statSync(s).isDirectory() || /(\.js|\.wasm|LICENSE|THIRD_PARTY_NOTICES)$/.test(s);
+fs.cpSync(path.join(nm, 'djvu-rs'), path.join(out, 'foliate-js', 'vendor', 'djvu'), { recursive: true, force: true, filter: djvu });
+
 console.log('vendor assets copied to', out);

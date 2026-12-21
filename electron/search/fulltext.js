@@ -17,7 +17,7 @@ const { Worker } = require('worker_threads');
 const { parseQuery, findMatches } = require('./textnorm');
 const { ORDER, hook } = require('../shutdown');
 
-const FORMATS = new Set(['pdf', 'epub', 'mobi', 'azw3', 'fb2', 'fbz', 'cbz', 'txt', 'md', 'html', 'docx', 'rtf']);
+const FORMATS = new Set(['pdf', 'epub', 'mobi', 'azw3', 'fb2', 'fbz', 'cbz', 'djvu', 'txt', 'md', 'html', 'docx', 'rtf']);
 const START_DELAY = 20000;        // the world builds its rooms and compiles its shaders first
 const STALL_MS = 180000;          // a book without progress for this long (while it may run) is given up
 const RETRY_ERROR_MS = 7 * 86400000;

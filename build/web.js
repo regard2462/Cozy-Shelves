@@ -72,6 +72,8 @@ function vendor() {
   const foliate = path.join(root, 'vendor-src', 'foliate-js');
   if (fs.existsSync(foliate)) copy(foliate, path.join(v, 'foliate-js'), (s) => !/[\\/](\.git|rollup\.config\.js|eslint\.config\.js|package\.json|reader\.html|reader\.js|ui)$/.test(s) && !/[\\/]ui[\\/]/.test(s));
   else console.warn('WARNING: vendor-src/foliate-js is missing - EPUB/PDF reading will not work.');
+  // djvu-rs (DjVu pages, WebAssembly) goes beside foliate's own vendor files (vendor-src/foliate-js/djvu-worker.js)
+  copy(path.join(nm, 'djvu-rs'), path.join(v, 'foliate-js', 'vendor', 'djvu'), (s) => fs.statSync(s).isDirectory() || /(\.js|\.wasm|LICENSE|THIRD_PARTY_NOTICES)$/.test(s));
   // pdf.js's worker runs in a realm of its own: the promise stand-ins of app/src/web/compat.js go in front of it too
   // (an Android WebView that was never updated lacks Promise.try, and every PDF would fail)
   const worker = path.join(v, 'foliate-js', 'vendor', 'pdfjs', 'pdf.worker.mjs');
