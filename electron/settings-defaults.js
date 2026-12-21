@@ -84,7 +84,8 @@ const DEFAULTS = {
   shelves: { finishedShelf: true, readingGoal: 0, dedupe: true, sort: 'title' },
   // calibre (library/calibre-tools.js): `path` is the folder of an installed calibre when it is not in the usual place; it is only used for
   // formats the app cannot read itself (.lit, .pdb …). calibre is not part of the app. The department source of a calibre library is
-  // set per folder (folders[].calibreBy: tags, authors, series, publisher or language)
+  // set per folder (folders[].calibreBy: tags, authors, series, publisher, language, rating, letter or a column '#name';
+  // folders[].calibreRead: the column that says a book was read, 'none', or missing = found by its name)
   calibre: { path: '' },
   // the OPDS catalogue of the drawer "Eigene Quelle" in the online catalogue (electron/catalog/sources/opds.js), e.g. the content server
   // of calibre: the address, and the user and password when the server asks for them (Basic or Digest)

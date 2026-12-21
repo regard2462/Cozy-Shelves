@@ -56,8 +56,8 @@ test('a calibre library is detected, other folders are not', () => {
   assert.strictEqual(Cal.detectCalibre(emptyLib), true, 'a library without a book folder yet');
 });
 
-test('the database is read: one entry per book that has a readable file', () => {
-  const r = Cal.readCalibre(g0, { readable: READABLE });
+test('the database is read: one entry per book that has a readable file', async () => {
+  const r = await Cal.readCalibre(g0, { readable: READABLE });
   assert.strictEqual(r.source, 'db');
   const titles = r.books.map((b) => b.title);
   assert.ok(!titles.includes('Das fehlende Buch'), 'a book whose file is gone is no entry');
@@ -80,8 +80,8 @@ test('the database is read: one entry per book that has a readable file', () => 
   assert.strictEqual(Cal.authorOf(r.books.find((b) => b.calibreId === 7)), 'Anna Autorin & Bert Koch');
 });
 
-test('the format is chosen by preference, the others are alternates', () => {
-  const r = Cal.readCalibre(g0, { readable: READABLE });
+test('the format is chosen by preference, the others are alternates', async () => {
+  const r = await Cal.readCalibre(g0, { readable: READABLE });
   const f = (id) => r.books.find((b) => b.calibreId === id);
   assert.strictEqual(f(1).ext, 'epub'); assert.deepStrictEqual(f(1).alternates.sort(), ['mobi', 'pdf']);
   assert.strictEqual(f(2).ext, 'azw3', 'AZW3 before PDF'); assert.deepStrictEqual(f(2).alternates, ['pdf']);
@@ -96,15 +96,15 @@ test('the format is chosen by preference, the others are alternates', () => {
   assert.strictEqual(Cal.pickFormat([{ ext: 'lit' }, { ext: 'pdf' }], { readable: READABLE, convertible: CONVERTIBLE }).file.ext, 'pdf', 'a readable format beats a converted one');
 });
 
-test('calibre\'s own files are never books', () => {
+test('calibre\'s own files are never books', async () => {
   for (const n of ['metadata.opf', 'cover.jpg', 'metadata_db_prefs_backup.json', 'metadata.db']) assert.ok(Cal.NEVER_BOOKS.has(n) || n === 'metadata.db');
-  const r = Cal.readCalibre(g0, { readable: new Set([...READABLE, '.opf', '.jpg', '.json', '.db']) });
+  const r = await Cal.readCalibre(g0, { readable: new Set([...READABLE, '.opf', '.jpg', '.json', '.db']) });
   for (const b of r.books) assert.ok(!/metadata\.opf|cover\.jpg|\.json$/i.test(b.file), b.file);
   assert.strictEqual(r.books.length, 7);
 });
 
-test('the OPF files take over when the database is unreadable or locked', () => {
-  const r = Cal.readCalibre(g0, { readable: READABLE, forceOpf: true });
+test('the OPF files take over when the database is unreadable or locked', async () => {
+  const r = await Cal.readCalibre(g0, { readable: READABLE, forceOpf: true });
   assert.strictEqual(r.source, 'opf');
   assert.strictEqual(r.books.length, 7);
   const one = r.books.find((b) => b.calibreId === 1);
@@ -117,28 +117,28 @@ test('the OPF files take over when the database is unreadable or locked', () => 
   const bad = path.join(tmp, 'bad'); fs.cpSync(g0, bad, { recursive: true });
   fs.writeFileSync(path.join(bad, 'metadata.db'), Buffer.concat([Buffer.from('SQLite format 3\u0000'), Buffer.alloc(8192, 7)]));
   const warn = console.warn; console.warn = () => {};
-  try { const r2 = Cal.readCalibre(bad, { readable: READABLE }); assert.strictEqual(r2.source, 'opf'); assert.strictEqual(r2.books.length, 7); } finally { console.warn = warn; }
+  try { const r2 = await Cal.readCalibre(bad, { readable: READABLE }); assert.strictEqual(r2.source, 'opf'); assert.strictEqual(r2.books.length, 7); } finally { console.warn = warn; }
   // locked by a writer (calibre is saving)
   const locked = path.join(tmp, 'locked'); fs.cpSync(g0, locked, { recursive: true });
   const { DatabaseSync } = require('node:sqlite');
   const w = new DatabaseSync(path.join(locked, 'metadata.db'));
   w.exec('BEGIN EXCLUSIVE');
   console.warn = () => {};
-  try { const r3 = Cal.readCalibre(locked, { readable: READABLE }); assert.strictEqual(r3.source, 'opf', 'a locked database falls back to the OPF files'); assert.strictEqual(r3.books.length, 7); }
+  try { const r3 = await Cal.readCalibre(locked, { readable: READABLE }); assert.strictEqual(r3.source, 'opf', 'a locked database falls back to the OPF files'); assert.strictEqual(r3.books.length, 7); }
   finally { console.warn = warn; w.exec('ROLLBACK'); w.close(); }
-  assert.strictEqual(Cal.readCalibre(locked, { readable: READABLE }).source, 'db', 'and the database again once the lock is gone');
+  assert.strictEqual((await Cal.readCalibre(locked, { readable: READABLE })).source, 'db', 'and the database again once the lock is gone');
 });
 
-test('the database is opened read only: nothing in the library changes', () => {
+test('the database is opened read only: nothing in the library changes', async () => {
   const snap = () => fs.readdirSync(g0, { recursive: true }).map((n) => { const s = fs.statSync(path.join(g0, String(n))); return `${n}:${s.size}:${Math.round(s.mtimeMs)}`; }).sort().join('|');
   const before = snap();
-  Cal.readCalibre(g0, { readable: READABLE });
+  await Cal.readCalibre(g0, { readable: READABLE });
   assert.strictEqual(snap(), before);
   assert.ok(!fs.existsSync(path.join(g0, 'metadata.db-journal')) && !fs.existsSync(path.join(g0, 'metadata.db-wal')));
 });
 
-test('departments by tags, authors, series, publisher and language', () => {
-  const r = Cal.readCalibre(g0, { readable: READABLE });
+test('departments by tags, authors, series, publisher and language', async () => {
+  const r = await Cal.readCalibre(g0, { readable: READABLE });
   const e = (id) => r.books.find((b) => b.calibreId === id);
   assert.strictEqual(Cal.departmentOf(e(1)).name, 'Fantasy', 'the first tag is the default');
   assert.strictEqual(Cal.departmentOf(e(5)).name, 'Ohne Schlagwort');
@@ -497,6 +497,97 @@ test('a failed or too slow conversion is an error, not a half book', async () =>
   } finally { global.setTimeout = origSetTimeout; }
   assert.ok(killed >= 1);
 });
+
+// ---------------------------------------------------------------- columns, ratings, trees, read or not --
+/** Columns of the user's own and the tree setting, as calibre stores them. */
+function addColumns(root) {
+  const { DatabaseSync } = require('node:sqlite');
+  const db = new DatabaseSync(path.join(root, 'metadata.db'));
+  const col = (id, label, name, type, multiple, normalized) => db.prepare('INSERT INTO custom_columns (id, label, name, datatype, is_multiple, normalized) VALUES (?, ?, ?, ?, ?, ?)').run(id, label, name, type, multiple, normalized);
+  col(1, 'genre', 'Genre', 'text', 1, 1); col(2, 'gelesen', 'Gelesen', 'bool', 0, 0); col(3, 'notiz', 'Notiz', 'comments', 0, 0); col(4, 'wann', 'Lesedatum', 'datetime', 0, 0);
+  db.exec(`CREATE TABLE custom_column_1 (id INTEGER PRIMARY KEY, value TEXT); CREATE TABLE books_custom_column_1_link (id INTEGER PRIMARY KEY, book INTEGER, value INTEGER);
+    CREATE TABLE custom_column_2 (id INTEGER PRIMARY KEY, book INTEGER, value BOOL); CREATE TABLE custom_column_3 (id INTEGER PRIMARY KEY, book INTEGER, value TEXT);
+    CREATE TABLE custom_column_4 (id INTEGER PRIMARY KEY, book INTEGER, value TIMESTAMP);
+    INSERT INTO custom_column_1 VALUES (1, 'Belletristik.Fantasy.Magie'), (2, 'Sachbuch.Kochen'); INSERT INTO books_custom_column_1_link VALUES (1, 1, 1), (2, 4, 2), (3, 4, 1);
+    INSERT INTO custom_column_2 VALUES (1, 1, 1), (2, 4, 0); INSERT INTO custom_column_4 VALUES (1, 4, '2024-03-02 11:00:00+00:00'), (2, 1, '0101-01-01 00:00:00+00:00');
+    INSERT INTO preferences (key, val) VALUES ('categories_using_hierarchy', '["#genre"]');`);
+  db.close();
+}
+
+test('columns of the user: read from the database, a tree column makes the department and its shelf', async () => {
+  const { lib, root, folders } = makeLib('columns', {}, { calibreBy: '#genre' });
+  addColumns(root);
+  await lib.scanAll();
+  assert.deepStrictEqual(lib.calibreLibs[0].columns.map((c) => c.key), ['#genre', '#gelesen', '#wann'], 'a comments column is no department');
+  const one = byTitle(lib, 'Der Zauberlehrling'), four = byTitle(lib, 'Kochen mit Kräutern');
+  assert.strictEqual(one.department, 'Belletristik'); assert.strictEqual(one.shelf, 'Fantasy › Magie');
+  assert.strictEqual(four.department, 'Sachbuch', 'the first value counts'); assert.strictEqual(four.shelf, 'Kochen');
+  assert.deepStrictEqual(lib.getState().departments.map((d) => d.name), ['Belletristik', 'Sachbuch', 'Ohne Angabe']);
+  // a column that is gone: the default, and no error
+  folders[0].calibreBy = '#weg';
+  await lib.rescanQuiet();
+  assert.strictEqual(lib.calibreLibs[0].by, 'tags'); assert.strictEqual(byTitle(lib, 'Der Zauberlehrling').department, 'Fantasy');
+  assert.ok(lib.setCalibreGroup(root, '#genre') && !lib.setCalibreGroup(root, 'x; DROP'));
+  await lib.rescanQuiet();
+  assert.strictEqual(lib.calibreLibs[0].by, '#genre');
+});
+
+test('"Gelesen" from calibre: the column is found by its name, only a change in calibre counts', async () => {
+  const { DatabaseSync } = require('node:sqlite');
+  const { lib, root, folders } = makeLib('readcol');
+  addColumns(root);
+  await lib.scanAll();
+  assert.strictEqual(lib.calibreLibs[0].read, '#gelesen');
+  const one = byTitle(lib, 'Der Zauberlehrling'), four = byTitle(lib, 'Kochen mit Kräutern');
+  assert.ok(one.finishedAt && !four.finishedAt);
+  lib.markRead(one.id, false);
+  await lib.rescanQuiet();
+  assert.ok(!one.finishedAt, 'what the reader says here stays');
+  const db = new DatabaseSync(path.join(root, 'metadata.db')); db.exec('UPDATE custom_column_2 SET value = 1 WHERE book = 4'); db.close();
+  await lib.rescanQuiet();
+  assert.ok(four.finishedAt, 'changed in calibre');
+  // a date column: the day it was read
+  const d = makeLib('readdate', {}, { calibreRead: '#wann' }); addColumns(d.root);
+  await d.lib.scanAll();
+  assert.strictEqual(byTitle(d.lib, 'Kochen mit Kräutern').finishedAt, Date.parse('2024-03-02T11:00:00Z'));
+  assert.ok(!byTitle(d.lib, 'Der Zauberlehrling').finishedAt, 'the year 101 is no date');
+  const n = makeLib('readnone', {}, { calibreRead: 'none' }); addColumns(n.root);
+  await n.lib.scanAll();
+  assert.ok(!byTitle(n.lib, 'Der Zauberlehrling').finishedAt);
+  assert.ok(folders.length === 1);
+});
+
+test('stars and the first letter of the author as departments; the stars reach the shelves', async () => {
+  assert.strictEqual(Cal.departmentOf({ rating: 10 }, 'rating').name, '5 Sterne');
+  assert.strictEqual(Cal.departmentOf({ rating: 7 }, 'rating').name, '3,5 Sterne'); assert.strictEqual(Cal.departmentOf({ rating: 2 }, 'rating').nameEn, '1 star');
+  assert.strictEqual(Cal.departmentOf({ rating: 0 }, 'rating').name, 'Ohne Bewertung');
+  assert.ok(Cal.departmentOf({ rating: 10 }, 'rating').key < Cal.departmentOf({ rating: 9 }, 'rating').key && Cal.departmentOf({ rating: 9 }, 'rating').key < Cal.departmentOf({ rating: 8 }, 'rating').key, 'the best first');
+  const letter = (authors, authorSort) => Cal.departmentOf({ authors, authorSort }, 'letter').name;
+  assert.strictEqual(letter(['Heinrich Böll'], 'Böll, Heinrich'), 'B'); assert.strictEqual(letter(['Émile Zola'], ''), 'Z');
+  assert.strictEqual(letter(['Ödön'], 'Ödön'), 'O'); assert.strictEqual(letter(['50 Cent'], '50 Cent'), '#'); assert.strictEqual(letter(['Unknown'], 'Unknown'), 'Ohne Autor');
+  const { lib, root } = makeLib('stars');
+  const { DatabaseSync } = require('node:sqlite');
+  const db = new DatabaseSync(path.join(root, 'metadata.db')); db.exec('INSERT OR IGNORE INTO ratings (rating) VALUES (7); INSERT INTO books_ratings_link (book, rating) SELECT 9, id FROM ratings WHERE rating = 7'); db.close();
+  await lib.scanAll();
+  assert.strictEqual(lib.getState().books.find((b) => b.title === 'Another Tale').rating, 7);
+});
+
+test('the libraries of the installed calibre are offered, a book links back to calibre', async () => {
+  const cfg = mk('cal-config');
+  const other = path.join(tmp, 'andere Bücher'); generate(other);
+  const { lib, root } = makeLib('known');
+  fs.writeFileSync(path.join(cfg, 'global.py.json'), JSON.stringify({ library_path: root }));
+  fs.writeFileSync(path.join(cfg, 'gui.json'), JSON.stringify({ library_usage_stats: { [root]: 9, [other]: 3, [path.join(tmp, 'weg')]: 5, 'relative/path': 1 } }));
+  assert.deepStrictEqual(Cal.findLibraries([cfg]), [root, other]);
+  lib.calibreConfig = [cfg];
+  assert.deepStrictEqual(lib.calibreInfo().known, [other], 'the one on the shelves is not offered again');
+  await lib.scanAll();
+  const one = byTitle(lib, 'Der Zauberlehrling');
+  assert.strictEqual(lib.calibreLink(one.id), `calibre://show-book/_hex_-${Buffer.from('calibre').toString('hex')}/1`);
+  assert.strictEqual(lib.calibreLink('nope'), null);
+});
+
+
 
 (async () => {
   for (const [name, fn] of queue) {

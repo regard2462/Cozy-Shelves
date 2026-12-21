@@ -9,6 +9,7 @@
 // Books directly in a structured root and records that cannot be placed land in "Verschiedenes".
 // Windows shortcuts (.lnk) in a books folder are no books: a shortcut to a book marks it as a must-read.
 const fs = require('fs');
+const fsp = require('fs/promises');
 const path = require('path');
 const crypto = require('crypto');
 const { Store } = require('../store');
@@ -21,6 +22,7 @@ const { isFinished, noteProgress, setReadMark, migrateFinished, streakOf, booksR
 const { findDuplicates } = require('./duplicates');
 const Cal = require('./calibre');
 const { Converter } = require('./calibre-tools');
+const { IdQueue, Notifier, Breather, IndexBy, pool } = require('./scale');
 // the pure part (names, departments and shelves, index results), shared with the browser version (shelving.js)
 const S = require('./shelving');
 const { BOOK_EXT, FORMAT_OF, MAX_DEPTH, IGNORE_DIRS, MIN_FILE_SIZE, TEXT_SAMPLE_MAX, PENDING_SHELF, INHERIT_FIELDS, UPDATE_FIELDS, isNoteOrTemp, skipDir, clean, localDay, looksLikeAuthor, titleFromFilename, authorFromFilename, guessLanguage, colorFromString, isChessBook } = S;
@@ -50,7 +52,7 @@ class Library {
     this.db = new Store(path.join(userData, 'library.json'), { books: {}, history: [], onlineCache: {}, schema: 0 });
     this.stats = new Store(path.join(userData, 'stats.json'), { days: {}, sessions: [] });
     this.books = this.db.get('books');
-    this.queue = [];
+    this.queue = new IdQueue();
     this.indexing = null;
     this.scanState = { active: false, done: 0, total: 0, phase: 'idle', unavailable: [] };
     this.onlineQueue = [];
@@ -62,10 +64,15 @@ class Library {
     this.calibreLibs = [];            // the calibre libraries the last scan found: { folder, root, by, books, source }
     // formats the app cannot read, opened through an installed calibre (calibre-tools.js)
     this.converter = new Converter({ userData, getPath: () => this.settings.get?.('calibre')?.path || '', getLang: () => (this.settings.get?.('language') === 'en' ? 'en' : 'de'), emit: (ch, p) => this.emit(ch, p), spawnFn: calibreSpawn });
-    this._notifyTimer = null;
+    // the whole state goes out seldom while a large library is indexed (scale.js); every book on its own at once
+    this.notifier = new Notifier(() => this.emit('library:update', this.getState()), { max: 2000, count: () => this.bookCount || 0 });
     this.idleListeners = [];
     this.migrate();
   }
+
+  /** The books waiting for the indexer. An array assigned from outside becomes a queue (the checks do that). */
+  get queue() { return this._queue; }
+  set queue(ids) { this._queue = ids instanceof IdQueue ? ids : new IdQueue(ids); }
 
   // ------------------------------------------------------------- migration --
   /** Bring an existing library.json onto the fixed department set (runs once). */
@@ -174,6 +181,7 @@ class Library {
   publicBook(b) { return S.publicBook(b, this.dups); }
   getState() {
     const live = Object.values(this.books).filter((b) => !b.missing);
+    this.bookCount = live.length;
     this.groupDuplicates(live);
     const books = live.map((b) => this.publicBook(b));
     return { books, departments: this.computeDepartments(books), folders: this.settings.get('folders'), scan: this.scanState };
@@ -197,20 +205,38 @@ class Library {
   computeDepartments(books) { return S.computeDepartments(books, (id) => this.books[id]?.title || ''); }
   // 250 ms after the last change, and at least every 2 s while changes keep coming (a fast scan would otherwise
   // send nothing until it ends)
-  notify() {
-    clearTimeout(this._notifyTimer);
-    const now = Date.now();
-    if (!this._notifyFirst) this._notifyFirst = now;
-    const fire = () => { this._notifyTimer = null; this._notifyFirst = 0; this.emit('library:update', this.getState()); };
-    this._notifyTimer = setTimeout(fire, Math.max(0, Math.min(250, this._notifyFirst + 2000 - now)));
-  }
+  // `lazy`: one more book indexed; in a library of thousands that waits for more of them (scale.js Notifier)
+  notify(lazy = false) { this.notifier.change(lazy); }
   notifyBook(id) {
     const b = this.books[id];
     if (b) this.emit('library:book', this.publicBook(b));
   }
 
   // ---------------------------------------------------------------- scan ---
-  async scanAll() {
+  /**
+   * One scan at a time: a scan lets the event loop breathe, so another one (a file watcher, a folder added) can be asked
+   * for meanwhile. It starts when the running one is done, and everybody who asks before that shares it.
+   */
+  scanAll() { return this.#queueScan('all', () => this.#scanAll()); }
+  rescanQuiet() { return this.#queueScan('quiet', () => this.#rescanQuiet()); }
+  #queueScan(kind, run) {
+    const waiting = (this._scans ||= new Map());
+    // a full scan that waits does everything a quiet one does
+    const same = waiting.get('all') || waiting.get(kind);
+    if (same) return same;
+    const p = (this._scanChain || Promise.resolve()).then(() => { waiting.delete(kind); return run(); });
+    waiting.set(kind, p);
+    this._scanChain = p.catch((e) => { console.error('[library] scan', e); });
+    return p;
+  }
+  /** What a scan looks up again and again, built once per scan. */
+  #beginScan() {
+    // same content (size + first 64 KB): where a moved book comes from (inheritFromMissing)
+    this._byContent = new IndexBy(() => Object.values(this.books), (b) => (b.contentHash ? b.size + ':' + b.contentHash : null));
+    this._breather = new Breather();
+  }
+  async #scanAll() {
+    this.#beginScan();
     const folders = this.settings.get('folders') || [];
     this.scanState = { active: true, done: 0, total: 0, phase: 'scan', unavailable: [] };
     this.emit('library:scan', this.scanState);
@@ -258,18 +284,24 @@ class Library {
    */
   async scanFolder(folderEntry, seen, shortcuts = null) {
     const root = folderEntry.path;
+    this._breather ||= new Breather();
     let st;
-    try { st = fs.statSync(root); } catch { return false; }
+    try { st = await fsp.stat(root); } catch { return false; }
     if (!st.isDirectory()) return false;
     const files = [], links = new Set(), calibres = [];
     let found = 0;
     // a calibre library is read from its database, not file by file (calibre.js); one inside the folder is found by the walk
     if (Cal.detectCalibre(root)) { calibres.push(root); }
-    else if (!walk(root, files, 0, links, calibres)) return false;  // root unreadable
+    else if (!(await walkAsync(root, files, 0, links, calibres))) return false;  // root unreadable
     for (const lib of calibres) found += await this.scanCalibre(folderEntry, lib, seen);
     // the formats calibre converts (none without calibre); the original files stay as they are
     const convExt = this.converter.extensions();
-    for (const file of files) {
+    // the sizes and dates first, many at a time: thousands of questions to a disk or a share, none of them waited for in
+    // the main process
+    const stats = await pool(files, 24, async (file) => { try { return await fsp.stat(file); } catch { return null; } });
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i];
+      await this._breather.turn();
       const ext = path.extname(file).toLowerCase();
       // a symbolic link to a book (Linux, macOS) is what a shortcut is on Windows: a must-read mark, no book of its own
       if (ext === '.lnk' || links.has(file)) { shortcuts?.push(file); continue; }
@@ -277,8 +309,8 @@ class Library {
       if (!BOOK_EXT.has(ext) && !convertFrom) continue;
       const base = path.basename(file);
       if (isNoteOrTemp(base, ext)) continue;
-      let fst;
-      try { fst = fs.statSync(file); } catch { continue; }
+      const fst = stats[i];
+      if (!fst) continue;
       if (fst.size < MIN_FILE_SIZE) continue;
       const rel = path.relative(root, file);
       // resource folders of saved web pages are skipped by walk(); this catches the classic names anywhere
@@ -288,18 +320,20 @@ class Library {
       found++;
       let b = this.books[id];
       const changed = !b || b.size !== fst.size || b.mtime !== fst.mtimeMs;
+      const hash = changed || !b.contentHash ? await contentHash(file, fst.size) : b.contentHash;
+      b = this.books[id];
       if (!b) {
         b = this.books[id] = {
           id, path: file, relPath: rel, folder: root, folderMode: folderEntry.mode || 'structured', format: convertFrom ? 'epub' : FORMAT_OF(ext),
           size: fst.size, mtime: fst.mtimeMs, addedAt: Date.now(), bookmarks: [], annotations: [], positions: [], readingSeconds: 0, timesOpened: 0,
-          progress: 0, lastLocation: null, borrowed: false, indexed: false, hasCover: false, contentHash: contentHash(file, fst.size),
+          progress: 0, lastLocation: null, borrowed: false, indexed: false, hasCover: false, contentHash: hash,
         };
         this.inheritFromMissing(b, seen);
       } else {
         b.missing = false; b.missingSince = null; b.path = file; b.relPath = rel; b.folder = root; b.folderMode = folderEntry.mode || 'structured';
         b.format = convertFrom ? 'epub' : FORMAT_OF(ext);
-        if (changed) { b.size = fst.size; b.mtime = fst.mtimeMs; b.indexed = false; b.indexAttempts = 0; b.contentHash = contentHash(file, fst.size); }
-        else if (!b.contentHash) b.contentHash = contentHash(file, fst.size);
+        if (changed) { b.size = fst.size; b.mtime = fst.mtimeMs; b.indexed = false; b.indexAttempts = 0; }
+        b.contentHash = hash;
       }
       // when the file came into the folder (its creation time): "Zuletzt hinzugefügt" on the shelves (shelf-order.js)
       if (!b.born) b.born = Math.round(Math.min(Date.now(), fst.birthtimeMs > 0 ? fst.birthtimeMs : fst.mtimeMs));
@@ -350,8 +384,12 @@ class Library {
     // The predecessor may not be flagged `missing` yet (the sweep runs after the scan), so a
     // record whose file is gone counts as well — otherwise moving a book loses its bookmarks.
     if (!b.contentHash) return;
-    for (const o of Object.values(this.books)) {
-      if (o.id === b.id || o.size !== b.size || o.contentHash !== b.contentHash) continue;
+    const index = this._byContent || new IndexBy(() => Object.values(this.books), (x) => (x.contentHash ? x.size + ':' + x.contentHash : null));
+    const twins = [...index.ids(b)];
+    index.add(b);
+    for (const oid of twins) {
+      const o = this.books[oid];
+      if (!o || o.id === b.id || o.size !== b.size || o.contentHash !== b.contentHash) continue;
       if (!o.missing && (seen?.has(o.id) || fs.existsSync(o.path))) continue;
       this.takeOver(b, o);
       break;
@@ -366,16 +404,21 @@ class Library {
    * @returns the number of books found
    */
   async scanCalibre(folderEntry, root, seen) {
-    const by = Cal.GROUPS.includes(folderEntry.calibreBy) ? folderEntry.calibreBy : Cal.GROUPS[0];
-    const data = await Cal.readCalibreRetry(root, { readable: BOOK_EXT, convertible: this.converter.extensions() });
-    this.calibreLibs.push({ folder: folderEntry.path, root, by, books: data.books.length, source: data.source });
+        const data = await Cal.readCalibreRetry(root, { readable: BOOK_EXT, convertible: this.converter.extensions() });
+    // a column that is gone in calibre (or not there in the OPF files): the default until it is back
+    const wanted = folderEntry.calibreBy;
+    const by = Cal.isGroup(wanted) && (wanted[0] !== '#' || data.columns.some((c) => c.key === wanted)) ? wanted : Cal.GROUPS[0];
+    const readCol = Cal.readColumn(data.columns, folderEntry.calibreRead);
+    this.calibreLibs.push({ folder: folderEntry.path, root, by, books: data.books.length, source: data.source, columns: data.columns, read: readCol?.key || null });
     // a series is a shelf of its own where at least two of its books stand in the same department
-    const deps = data.books.map((e) => Cal.departmentOf(e, by));
+    const deps = data.books.map((e) => Cal.departmentOf(e, by, data));
     const seriesKey = (dep, e) => dep.name.toLowerCase() + '\u0000' + e.series.toLowerCase();
     const inSeries = new Map();
     data.books.forEach((e, i) => { if (e.series) { const k = seriesKey(deps[i], e); inSeries.set(k, (inSeries.get(k) || 0) + 1); } });
     let n = 0;
+    const covers = [];   // copied after the loop, a few at a time
     for (let i = 0; i < data.books.length; i++) {
+      await this._breather?.turn();
       const e = data.books[i], dep = deps[i];
       const id = Cal.stableId(root, e.calibreId);
       seen.add(id);
@@ -383,46 +426,64 @@ class Library {
       const convertFrom = e.convert ? e.ext : null;
       let b = this.books[id];
       const changed = !b || b.size !== e.size || b.mtime !== e.mtime || b.path !== e.file;
+      const hash = changed || !b.contentHash ? await contentHash(e.file, e.size) : b.contentHash;
+      b = this.books[id];
       if (!b) {
         b = this.books[id] = {
           id, path: e.file, relPath: path.relative(folderEntry.path, e.file), folder: folderEntry.path, folderMode: 'calibre', format: convertFrom ? 'epub' : FORMAT_OF('.' + e.ext),
           size: e.size, mtime: e.mtime, addedAt: Date.now(), bookmarks: [], annotations: [], positions: [], readingSeconds: 0, timesOpened: 0,
-          progress: 0, lastLocation: null, borrowed: false, indexed: false, hasCover: false, contentHash: contentHash(e.file, e.size),
+          progress: 0, lastLocation: null, borrowed: false, indexed: false, hasCover: false, contentHash: hash,
         };
         if (!this.inheritFromPath(b, e)) this.inheritFromMissing(b, seen);
       } else {
         b.missing = false; b.missingSince = null; b.path = e.file; b.relPath = path.relative(folderEntry.path, e.file); b.folder = folderEntry.path; b.folderMode = 'calibre';
         b.format = convertFrom ? 'epub' : FORMAT_OF('.' + e.ext);
-        if (changed) { b.size = e.size; b.mtime = e.mtime; b.indexed = false; b.indexAttempts = 0; b.contentHash = contentHash(e.file, e.size); }
-        else if (!b.contentHash) b.contentHash = contentHash(e.file, e.size);
+        if (changed) { b.size = e.size; b.mtime = e.mtime; b.indexed = false; b.indexAttempts = 0; }
+        b.contentHash = hash;
       }
       b.born = e.added || b.born || Math.round(Math.min(Date.now(), e.mtime));
       if (convertFrom) { b.sourceFormat = convertFrom; b.convertFrom = convertFrom; } else { delete b.sourceFormat; delete b.convertFrom; }
       b.altFormats = e.alternates.slice(0, 12);
       b.calibreId = e.calibreId;
-      const prevCover = b.calibre?.coverApplied || null;
+      const prevCover = b.calibre?.coverApplied || null, prevRead = b.calibre?.read;
       // the description is the expensive one (HTML): read again only when calibre says the book changed (the OPF files say nothing of that)
       const prevMod = b.calibre?.modified;
       const sameMod = data.source === 'db' && e.modified && prevMod === e.modified && b.calibre.hasDescription !== undefined;
-      b.calibre = { id: e.calibreId, root, dir: e.dir, uuid: e.uuid, coverKey: e.coverKey, coverApplied: prevCover, modified: data.source === 'db' ? e.modified : null,
+      b.calibre = { id: e.calibreId, root, dir: e.dir, uuid: e.uuid, coverKey: e.coverKey, coverApplied: prevCover, read: prevRead, modified: data.source === 'db' ? e.modified : null,
         hasDescription: sameMod ? b.calibre.hasDescription : false, hasSubjects: e.tags.length > 0, meta: {
           title: e.title, author: Cal.authorOf(e), language: e.languages[0] || null, series: e.series, seriesIndex: e.seriesIndex, publisher: e.publisher, year: e.year, isbn: e.isbn } };
       if (!sameMod) { const d = Cal.descriptionOf(e.comments).slice(0, 2000); b.calibre.hasDescription = !!d; if (d) b.description = d; }
       if (e.tags.length) b.subjects = e.tags.slice(0, 30);
+      b.rating = e.rating > 0 ? Math.min(10, Math.round(e.rating)) : null;
+      if (readCol) this.applyCalibreRead(b, Cal.readState(e, readCol));
       this.applyCalibreMeta(b);
-      this.syncCalibreCover(b, e);
+      covers.push([b, e]);
       if (b.departmentSource !== 'manual') {
-        const shelf = by === 'series' ? null : (e.series && inSeries.get(seriesKey(dep, e)) >= 2 ? e.series : null);
+        // the branch of a tag tree is the shelf, else the series
+        const inOwn = by !== 'series' && !dep.shelf && e.series && inSeries.get(seriesKey(dep, e)) >= 2;
+        const shelf = dep.shelf || (inOwn ? e.series : null);
         b.departmentId = Cal.departmentId(dep.name, dep.untagged);
         b.department = dep.name; b.departmentEn = dep.nameEn; b.departmentKey = dep.key;
         b.shelf = shelf; b.shelfKey = shelf;
         // inside a series the volumes stand in their order, whatever order the shelves use otherwise (shelf-arrange.js)
-        if (e.series && (shelf || by === 'series')) b.shelfKind = 'series'; else delete b.shelfKind;
+        if (e.series && (inOwn || by === 'series')) b.shelfKind = 'series'; else delete b.shelfKind;
         b.departmentSource = 'calibre';
       }
       if (!b.indexed && !this.queue.includes(id)) this.queue.push(id);
     }
+    await pool(covers, 8, ([b, e]) => this.syncCalibreCover(b, e));
     return n;
+  }
+  /**
+   * "Gelesen" from a column of calibre. Only a change counts: what the reader marks here stays, until calibre says
+   * something new. The first time a book that calibre calls unread is left as it is.
+   */
+  applyCalibreRead(b, { read, at }) {
+    const before = b.calibre.read;
+    b.calibre.read = read;
+    if (before === read || (before === undefined && !read)) return;
+    if (read && isFinished(b)) return;
+    setReadMark(b, read, at || Date.now());
   }
   /** calibre's metadata into the record (again after every index run, which reads the file's own metadata first). */
   applyCalibreMeta(b) {
@@ -443,13 +504,13 @@ class Library {
    * cover.jpg is the book's own cover: it is copied into the covers folder when it is new or has changed, and the cover
    * search of the internet leaves the book alone (coverChoice). A cover picked from the internet by hand stays.
    */
-  syncCalibreCover(b, e) {
+  async syncCalibreCover(b, e) {
     const cal = b.calibre;
     if (!e.coverFile) { cal.coverKey = null; cal.coverApplied = null; return; }
     if (b.coverSource === 'web') return;
-    if (cal.coverApplied === e.coverKey && b.hasCover && fs.existsSync(this.coverPath(b.id))) return;
+    if (cal.coverApplied === e.coverKey && b.hasCover && await exists(this.coverPath(b.id))) return;
     try {
-      fs.copyFileSync(e.coverFile, this.coverPath(b.id));
+      await fsp.copyFile(e.coverFile, this.coverPath(b.id));
       b.hasCover = true; b.coverGenerated = false; b.coverSource = 'book'; b.coverChoice = 'book'; b.coverWeak = null; b.coverCheck = COVER_CHECK;
       b.coverVersion = (b.coverVersion || 0) + 1;
       if (!b.coverColor) b.coverColor = colorFromString(b.title);
@@ -459,13 +520,31 @@ class Library {
   /** What the settings show: the calibre libraries found by the last scan and the program that converts other formats. */
   calibreInfo() {
     const exe = this.converter.exe();
-    return { tools: { path: exe || null, override: this.settings.get?.('calibre')?.path || '' }, libraries: this.calibreLibs.map((l) => ({ ...l })), groups: Cal.GROUPS };
+    return { tools: { path: exe || null, override: this.settings.get?.('calibre')?.path || '' }, libraries: this.calibreLibs.map((l) => ({ ...l })), groups: Cal.GROUPS, known: this.knownCalibre() };
   }
-  /** The folder's department source: one of calibre.js GROUPS; the library is scanned again. */
+  /** Libraries of the installed calibre that are no books folder yet: the settings offer them with one click. */
+  knownCalibre() {
+    const key = (p) => path.normalize(p).replace(/[\\/]+$/, '').toLowerCase();
+    const have = new Set([...(this.settings.get('folders') || []).map((f) => key(f.path)), ...this.calibreLibs.map((l) => key(l.root))]);
+    try { return Cal.findLibraries(this.calibreConfig).filter((p) => !have.has(key(p))); } catch { return []; }
+  }
+  /** calibre://… for a book of a calibre library (null for the others). */
+  calibreLink(id) { const c = this.books[id]?.calibre; return c ? Cal.showLink(c.root, c.id) : null; }
+  /** The column of a calibre library that says a book was read: '#name', 'none', or '' (found by its name). */
+  setCalibreRead(folderPath, column) {
+    const folders = (this.settings.get('folders') || []).map((f) => ({ ...f }));
+    const f = folders.find((x) => x.path === folderPath);
+    if (!f || !/^(#[\w-]+|none|)$/.test(String(column))) return false;
+    if (column) f.calibreRead = column; else delete f.calibreRead;
+    this.settings.set('folders', folders);
+    this.scanAll();
+    return true;
+  }
+  /** The folder's department source: one of calibre.js GROUPS or a column ('#genre'); the library is scanned again. */
   setCalibreGroup(folderPath, by) {
     const folders = (this.settings.get('folders') || []).map((f) => ({ ...f }));
     const f = folders.find((x) => x.path === folderPath);
-    if (!f || !Cal.GROUPS.includes(by)) return false;
+    if (!f || !Cal.isGroup(by)) return false;
     f.calibreBy = by;
     this.settings.set('folders', folders);
     this.scanAll();
@@ -595,7 +674,8 @@ class Library {
     };
     this.watchWaits.set(file, setTimeout(check, this.watchPollMs));
   }
-  async rescanQuiet() {
+  async #rescanQuiet() {
+    this.#beginScan();
     const folders = this.settings.get('folders') || [];
     const seen = new Set();
     const okFolders = new Set();
@@ -653,6 +733,7 @@ class Library {
     }
     if (!b) {
       this.scanState.active = false; this.scanState.phase = 'idle';
+      this.notifier.settle();   // the last books of the run: the shelves need not wait for more
       this.emit('library:scan', this.scanState);
       for (const fn of this.idleListeners) { try { fn(); } catch (e) { console.warn('[library] idle listener', e); } }
       return;
@@ -748,7 +829,7 @@ class Library {
       if (current) this.scanState.done++;
       this.db.save();
       this.notifyBook(id);
-      this.notify();
+      this.notify(true);
     } finally {
       release();
     }
@@ -1033,13 +1114,15 @@ async function withMainProcessText(b, result) {
     return result;
   }
 }
+/** The pages next to their resource folders: "-Dateien" / "-files" only count as such when the page is there. */
+const pagesOf = (entries) => new Set(entries.filter((e) => !e.isDirectory() && /\.(html?|xhtml|mht|mhtml)$/i.test(e.name)).map((e) => e.name.replace(/\.[^.]+$/, '').toLowerCase()));
+const exists = (file) => fsp.access(file).then(() => true, () => false);
 /** @returns false when the directory itself could not be read. */
 function walk(dir, out, depth, links = null, calibres = null) {
   if (depth > MAX_DEPTH) return true;
   let entries;
   try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return false; }
-  // the pages next to their resource folders: "-Dateien" / "-files" only count as such when the page is there
-  const pages = new Set(entries.filter((e) => !e.isDirectory() && /\.(html?|xhtml|mht|mhtml)$/i.test(e.name)).map((e) => e.name.replace(/\.[^.]+$/, '').toLowerCase()));
+  const pages = pagesOf(entries);
   for (const e of entries) {
     // hidden and system folders, "$Temp", "$RECYCLE.BIN" …
     if (e.name.startsWith('.') || IGNORE_DIRS.has(e.name)) continue;
@@ -1049,6 +1132,24 @@ function walk(dir, out, depth, links = null, calibres = null) {
       // a calibre library inside the folder is read from its database as a whole, not file by file (calibre.js)
       if (calibres && Cal.detectCalibre(p)) { calibres.push(p); continue; }
       walk(p, out, depth + 1, links, calibres);
+    } else if (e.isFile()) out.push(p);
+    else if (links && e.isSymbolicLink()) { out.push(p); links.add(p); }
+  }
+  return true;
+}
+/** walk() without holding up the main process: the folders are read one after the other, in the same order. */
+async function walkAsync(dir, out, depth, links = null, calibres = null) {
+  if (depth > MAX_DEPTH) return true;
+  let entries;
+  try { entries = await fsp.readdir(dir, { withFileTypes: true }); } catch { return false; }
+  const pages = pagesOf(entries);
+  for (const e of entries) {
+    if (e.name.startsWith('.') || IGNORE_DIRS.has(e.name)) continue;
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) {
+      if (skipDir(e.name, pages)) continue;
+      if (calibres && Cal.detectCalibre(p)) { calibres.push(p); continue; }
+      await walkAsync(p, out, depth + 1, links, calibres);
     } else if (e.isFile()) out.push(p);
     else if (links && e.isSymbolicLink()) { out.push(p); links.add(p); }
   }
@@ -1067,15 +1168,14 @@ function watchIgnored(p, stats) {
 }
 function idFor(file) { return crypto.createHash('sha1').update(path.normalize(file).toLowerCase()).digest('hex').slice(0, 16); }
 /** Cheap content fingerprint: size + first 64 KB. Distinguishes two same-named copies. */
-function contentHash(file, size) {
+async function contentHash(file, size) {
+  let fh;
   try {
-    const fd = fs.openSync(file, 'r');
-    try {
-      const buf = Buffer.alloc(Math.min(65536, size));
-      fs.readSync(fd, buf, 0, buf.length, 0);
-      return crypto.createHash('sha1').update(String(size) + ':').update(buf).digest('hex').slice(0, 24);
-    } finally { fs.closeSync(fd); }
-  } catch { return null; }
+    fh = await fsp.open(file, 'r');
+    const buf = Buffer.alloc(Math.min(65536, size));
+    await fh.read(buf, 0, buf.length, 0);
+    return crypto.createHash('sha1').update(String(size) + ':').update(buf).digest('hex').slice(0, 24);
+  } catch { return null; } finally { await fh?.close().catch(() => {}); }
 }
 
 module.exports = { Library, BOOK_EXT, titleFromFilename, authorFromFilename, looksLikeAuthor, localDay, walk, watchIgnored, isChessBook, DEPARTMENTS };

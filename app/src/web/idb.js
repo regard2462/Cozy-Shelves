@@ -100,7 +100,8 @@ export class WebStore {
   save() {
     const now = Date.now();
     if (!this.firstDirtyAt) this.firstDirtyAt = now;
-    if (now - this.firstDirtyAt >= WebStore.MAX_WAIT_MS) { this.flush(); return; }
+    // a huge document (thousands of books) is written less often: about one percent of the time at most
+    if (now - this.firstDirtyAt >= Math.min(10000, Math.max(WebStore.MAX_WAIT_MS, (this.cost || 0) * 100))) { this.flush(); return; }
     clearTimeout(this.timer);
     this.timer = setTimeout(() => this.flush(), WebStore.DEBOUNCE_MS);
   }
@@ -110,7 +111,9 @@ export class WebStore {
     this.timer = null;
     this.firstDirtyAt = 0;
     // structuredClone: the document must not change while the transaction serializes it
+    const t = performance.now();
     const snapshot = structuredClone(this.data);
+    this.cost = performance.now() - t;
     this.writing = this.writing.then(() => idb.put('kv', this.name, snapshot));
     return this.writing;
   }

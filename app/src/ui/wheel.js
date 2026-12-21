@@ -7,6 +7,7 @@
 // the rings (so do Q and, on the pad, LB or RB), and a place picked teleports as the places tab does (onTeleport).
 import { h, $, clear } from '../core/dom.js';
 import { t, i18n, tr } from '../core/i18n.js';
+import { MANY_DEPARTMENTS } from '../world/halls.js';
 import { hintText, padState, glyph } from '../input/pad-hints.js';
 
 const R_OUT = 230, R_IN = 96, CENTER = 260;   // SVG units
@@ -56,12 +57,26 @@ export class CategoryWheel {
   /** Departments with books, in the library's own (stable) order, plus the "recently read" shelf. */
   #collect() {
     const deps = (this.ctx.state.library?.departments || []).filter((d) => d.count > 0);
-    const items = deps.map((d) => ({ kind: 'dep', name: d.name, count: d.count, label: d.name }));
+    const items = this.#depItems(deps);
     items.push({ kind: 'recent', name: null, count: this.ctx.recentCount?.() ?? 0, label: tr({ de: 'Zuletzt gelesen', en: 'Recently read' }) });
     // the case "Gelesen" next to it, when it stands (ui/shelves.js readShelf)
     const read = this.ctx.world?.readShelf?.();
     if (read) items.push({ kind: 'finished', name: null, count: read.count, label: tr({ de: 'Gelesen', en: 'Read' }) });
     return items;
+  }
+  /**
+   * The departments, as long as they are legible as sectors. A library of thousands of books has its departments in halls
+   * (world/halls.js), and with hundreds of departments the wheel shows the cases of this hall and the other halls.
+   */
+  #depItems(deps) {
+    const L = this.ctx.world?.layout, all = deps.map((d) => ({ kind: 'dep', name: d.name, count: d.count, label: d.name }));
+    if (!L || deps.length <= MANY_DEPARTMENTS) return all;
+    const count = new Map(L.bookcases.map((b) => [b.id, b.rows.reduce((a, r) => a + r.items.length, 0)]));
+    const here = (L.departmentRuns || []).map((r) => ({ kind: 'dep', name: r.name, count: r.cases.reduce((a, id) => a + (count.get(id) || 0), 0), label: tr({ de: r.name, en: r.nameEn }) }));
+    const halls = (L.halls || []).filter((x, i) => i !== L.hall).map((x) => ({ kind: 'dep', name: x.id, count: x.count, label: tr({ de: 'Saal {n}: {t}', en: 'Hall {n}: {t}' }, { n: x.n, t: tr(x.name) }) }));
+    // more of both than a wheel can show: the halls stay (the way out of this one), the shared cases are thinned out
+    const room = Math.max(8, 30 - halls.length), step = Math.ceil(here.length / room);
+    return [...here.filter((x, i) => i % step === 0), ...halls];
   }
   /** The places of the house and the garden, group by group as the places tab of the menu lists them (ui/menu.js). */
   #collectPlaces() {

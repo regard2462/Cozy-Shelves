@@ -22,7 +22,7 @@ const PUBLIC_FIELDS = ['id', 'path', 'relPath', 'folder', 'folderMode', 'format'
 PUBLIC_FIELDS.push('series', 'seriesIndex', 'metaWeb');
 // calibre libraries and formats read through calibre (calibre.js, calibre-tools.js): the other formats of the book, the format a
 // converted file really has, the calibre number, and whether a shelf holds the volumes of one series in their order
-PUBLIC_FIELDS.push('altFormats', 'sourceFormat', 'calibreId', 'shelfKind');
+PUBLIC_FIELDS.push('altFormats', 'sourceFormat', 'calibreId', 'shelfKind', 'rating');
 /** Fields of the shelves (0.7): read by hand or not, the series, when the file arrived (reading-log.js, shelf-order.js). */
 const SHELF_FIELDS = ['finishedAt', 'readMark', 'series', 'seriesIndex', 'born'];
 /** What a book that moved (same content, another path) takes over from its old record (library.js inheritFromMissing). */
@@ -34,8 +34,11 @@ const UPDATE_FIELDS = ['lastLocation', 'progress', 'lastRead', 'bookmarks', 'ann
 const baseName = (p) => { const s = String(p || ''); const i = Math.max(s.lastIndexOf('/'), s.lastIndexOf('\\')); return i >= 0 ? s.slice(i + 1) : s; };
 const extName = (p) => { const b = baseName(p); const i = b.lastIndexOf('.'); return i > 0 ? b.slice(i).toLowerCase() : ''; };
 
+// one collator each: localeCompare with options makes a new one for every comparison (thousands of titles to sort)
+const FOLDER_ORDER = new Intl.Collator('de', { numeric: true, sensitivity: 'base' });
+const TITLE_ORDER = new Intl.Collator('de', { numeric: true });
 /** Natural order of folder names ("2 …" before "10 …"); folders that say "not sorted yet" go last. */
-const byFolderName = (a, b) => (isLeftoverFolder(a) - isLeftoverFolder(b)) || String(a).localeCompare(String(b), 'de', { numeric: true, sensitivity: 'base' });
+const byFolderName = (a, b) => (isLeftoverFolder(a) - isLeftoverFolder(b)) || FOLDER_ORDER.compare(String(a), String(b));
 
 // ---------------------------------------------------------------- files and names --
 /**
@@ -238,7 +241,7 @@ function computeDepartments(books, titleOf = () => '') {
     shelves: [...d.shelves.values()]
       // the books lying directly in the folder first, then the sub folders in their own order
       .sort((a, b) => (b.neutral ? 1 : 0) - (a.neutral ? 1 : 0) || byFolderName(a.key || a.name, b.key || b.name))
-      .map((s) => ({ ...s, bookIds: s.bookIds.sort((x, y) => title(x).localeCompare(title(y), 'de', { numeric: true })) })),
+      .map((s) => ({ ...s, bookIds: s.bookIds.sort((x, y) => TITLE_ORDER.compare(title(x), title(y))) })),
   }));
   deps.sort((a, b) => {
     if (a.kind !== b.kind) return a.kind === 'folder' ? -1 : 1;

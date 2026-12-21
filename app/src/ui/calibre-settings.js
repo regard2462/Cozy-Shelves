@@ -9,13 +9,14 @@ const T = (de, en, vars) => tr({ de, en }, vars);
 const GROUP_LABEL = {
   tags: () => T('Schlagwörter (Tags)', 'Tags'), authors: () => T('Autoren', 'Authors'), series: () => T('Reihen', 'Series'),
   publisher: () => T('Verlage', 'Publishers'), language: () => T('Sprachen', 'Languages'),
+  rating: () => T('Bewertung (Sterne)', 'Rating (stars)'), letter: () => T('Autoren von A bis Z', 'Authors from A to Z'),
 };
 
 /**
  * @param ui { api, note(text), groupTitle(text), keep(off) }: the primitives of app/src/ui/settings.js
  * @returns the rows of the section, or an empty list while neither a calibre library nor calibre itself is there
  */
-export function calibreSettingsRows({ api, note, groupTitle, keep }) {
+export function calibreSettingsRows({ api, note, groupTitle, keep, onFolders = () => {} }) {
   const box = h('div.calibre-set');
   let info = null, off = null;
   const draw = () => {
@@ -25,10 +26,22 @@ export function calibreSettingsRows({ api, note, groupTitle, keep }) {
     const libs = info.libraries || [];
     const found = info.tools?.path;
     box.append(groupTitle('calibre'));
+    // libraries of the installed calibre that are not on the shelves yet
+    for (const root of info.known || []) {
+      const add = h('button.btn.small', { type: 'button', onclick: async () => { add.disabled = true; let folders = null; try { folders = await api.invoke('calibre:add', root); } catch { /* gone */ } if (folders) onFolders(folders); else add.disabled = false; } }, '＋ ' + T('In die Regale stellen', 'Put on the shelves'));
+      box.append(h('div.setting', h('label', T('Bibliothek gefunden: {p}', 'Library found: {p}', { p: root })), h('div.ctl', add)));
+    }
     for (const l of libs) {
       const sel = h('select.input', { onchange: async () => { sel.disabled = true; try { await api.invoke('calibre:setGroup', l.folder, sel.value); } catch { /* the folder is gone */ } sel.disabled = false; } },
-        (info.groups || []).map((g) => h('option', { value: g, selected: g === l.by }, GROUP_LABEL[g]())));
+        (info.groups || []).map((g) => h('option', { value: g, selected: g === l.by }, GROUP_LABEL[g]?.() || g)),
+        // the columns the user made in calibre
+        (l.columns || []).filter((c) => c.type !== 'datetime').map((c) => h('option', { value: c.key, selected: c.key === l.by }, T('Spalte „{n}“', 'Column “{n}”', { n: c.name }))));
+      const reads = (l.columns || []).filter((c) => c.type === 'bool' || c.type === 'datetime');
+      const readSel = reads.length ? h('select.input', { onchange: async () => { readSel.disabled = true; try { await api.invoke('calibre:setRead', l.folder, readSel.value); } catch { /* the folder is gone */ } readSel.disabled = false; } },
+        h('option', { value: 'none', selected: !l.read }, T('nicht übernehmen', 'do not use')),
+        reads.map((c) => h('option', { value: c.key, selected: c.key === l.read }, T('Spalte „{n}“', 'Column “{n}”', { n: c.name })))) : null;
       box.append(h('div.setting', h('label', T('Abteilungen aus', 'Departments from')), h('div.ctl', sel)),
+        readSel ? h('div.setting', h('label', T('Gelesen aus', 'Read from')), h('div.ctl', readSel)) : '',
         h('p.settings-note.small.muted.calibre-lib', `${l.root} · ${T('{n} Bücher', '{n} books', { n: l.books })}${l.source === 'opf' ? ' · ' + T('aus den OPF-Dateien (Datenbank gesperrt)', 'from the OPF files (database locked)') : ''}`));
     }
     if (libs.length) box.append(note(T(

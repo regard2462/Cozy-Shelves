@@ -201,9 +201,9 @@ async function main() {
   api.library.onUpdate((s) => onLibraryUpdate(s));
   api.library.onScan((sc) => hud.setScan(sc));
   api.library.onBook((b) => {
-    const i = state.library.books.findIndex((x) => x.id === b.id);
-    const old = i >= 0 ? state.library.books[i] : null;
-    if (i >= 0) state.library.books[i] = b; else state.library.books.push(b); if (world.booksById) world.booksById[b.id] = b;
+    const books = state.library.books, i = placeOfBook(books, b.id);
+    const old = i >= 0 ? books[i] : null;
+    if (i >= 0) books[i] = b; else books.push(b); if (world.booksById) world.booksById[b.id] = b;
     // a new cover (from the internet, or page 1 turned out to be none): the world, the card and the lists follow at once
     if (old && (old.coverVersion !== b.coverVersion || old.coverWeak !== b.coverWeak || old.coverSource !== b.coverSource)) coverChanged(b);
   });
@@ -550,19 +550,22 @@ function bindBus() {
   window.addEventListener('paintings:progress', (e) => world.actions.setPaintings(e.detail.list, state.settings.paintings?.mode || 'impressionist'));
 }
 
-/** The radial menu's choice: walk to the department (all departments stand in the book room), or switch the room
- *  to it (a library too big for the walls shows one department at a time). */
+/** The radial menu's choice: walk to the department when it stands in the book room, or switch the room to its hall
+ *  (a library too big for the walls is divided into halls, world/halls.js). */
 function setDepartment(name) {
   if (!name) return;
-  if (world.layout?.allDepartments) {
+  if (world.runOf(name)) {
     closeAllPanels();
     if (world.showDepartment(name, fadeAround)) { state.department = name; hud.setDepartment(name); }
     return;
   }
-  if (name === state.department) return;
+  if (world.layout?.allDepartments) return;
   closeAllPanels();
   fadeAround(() => {
     world.setDepartment(name);
+    // in the new hall: straight to the department (a hall as a whole starts at its first one)
+    const run = world.runOf(world.department);
+    if (run && !world.actions.seatedId) { const p = world.departmentPose(run); world.player.transition = null; world.player.setPose(p.x, p.z, p.yaw, p.pitch); }
     state.department = world.department;
     try { localStorage.setItem('lesesaal.department', state.department || ''); } catch {}
     hud.setDepartment(state.department);
@@ -714,6 +717,14 @@ let lastPaintingsMode = null;
 
 let rebuildTimer = null, lastShelfKey = '';
 const shelfKeyOf = (s) => s.departments.map((d) => d.name + ':' + d.shelves.map((sh) => sh.name + '=' + sh.bookIds.length).join(',')).join('|');
+/** Where a book is in the list of the current state: every book that is indexed asks (10,000 times in a large library). */
+let placeList = null, places = null;
+function placeOfBook(books, id) {
+  if (placeList !== books) { placeList = books; places = new Map(books.map((b, i) => [b.id, i])); }
+  let i = places.get(id) ?? -1;
+  if (i < 0 || books[i]?.id !== id) { i = books.findIndex((b) => b.id === id); places.set(id, i >= 0 ? i : books.length); }
+  return i;
+}
 function onLibraryUpdate(s) {
   state.library = s;
   // the scan state goes to the chip as it arrives: a delayed rebuild would put back an old one ("16 / 17")
@@ -733,7 +744,7 @@ function onLibraryUpdate(s) {
     world.updateLibrary(cur);
     hud.setDepartment(world.department);
     wheel?.refresh();
-    world.actions.setBasket(state.basket.filter((id) => cur.books.some((b) => b.id === id)));
+    world.actions.setBasket(state.basket.filter((id) => world.booksById?.[id]));
   }, s.scan?.active ? 9000 : 800);
 }
 

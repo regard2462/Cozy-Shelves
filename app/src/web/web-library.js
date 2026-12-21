@@ -8,6 +8,7 @@ import { FORMAT_OF, extName, baseName, assignFromFolder, setBookDepartment, publ
 import { DEFAULT_DEPARTMENT } from '../../../electron/library/taxonomy.js';
 import { normalizeLanguage } from '../../../electron/library/language.js';
 import { isFinished, noteProgress, setReadMark, migrateFinished, streakOf, booksReadIn, readingGoal } from '../../../electron/library/reading-log.js';
+import { IdQueue, Notifier, Breather, IndexBy } from '../../../electron/library/scale.js';
 import { findDuplicates } from '../../../electron/library/duplicates.js';
 import { weakKind, COVER_CHECK } from '../../../electron/library/cover-match.js';
 import { idb, WebStore } from './idb.js';
@@ -51,10 +52,11 @@ export class WebLibrary {
     this.sources = new Map();        // folder id → source (web-files.js)
     this.coverUrls = new Map();      // book id → blob: URL of its cover
     this.fileUrls = new Map();       // book id → blob: URL of the file (the reader), few at a time
-    this.queue = [];
+    this.queue = new IdQueue();
     this.indexing = null;
     this.scanState = { active: false, done: 0, total: 0, phase: 'idle', unavailable: [] };
-    this._notifyTimer = null;
+    // the whole state goes out seldom while a large library is indexed (scale.js); every book on its own at once
+    this.notifier = new Notifier(() => this.emit('library:update', this.getState()), { max: 1500, count: () => this.bookCount || 0 });
     this.ready = this.init();
   }
 
@@ -208,20 +210,15 @@ export class WebLibrary {
   }
   getState() {
     const live = Object.values(this.books).filter((b) => !b.missing);
+    this.bookCount = live.length;
     this.groupDuplicates(live);
     const books = live.map((b) => this.publicBook(b));
     return { books, departments: computeDepartments(books, (id) => this.books[id]?.title || ''), folders: this.folders(), scan: this.scanState, web: { attention: this.attention(), canPick: canPickDirectory() || canPickBridge() } };
   }
   /** 'library:update' 250 ms after the last change, but at the latest 1.5 s after the first one: small books index
-   *  faster than every 250 ms here, and the shelves would otherwise wait for the whole run. */
-  notify() {
-    const now = Date.now();
-    if (!this._notifyFirst) this._notifyFirst = now;
-    clearTimeout(this._notifyTimer);
-    const fire = () => { this._notifyFirst = 0; this._notifyTimer = null; this.emit('library:update', this.getState()); };
-    if (now - this._notifyFirst >= 1500) { fire(); return; }
-    this._notifyTimer = setTimeout(fire, 250);
-  }
+   *  faster than every 250 ms here, and the shelves would otherwise wait for the whole run. `lazy`: one more book
+   *  indexed, in a library of thousands that waits for more of them. */
+  notify(lazy = false) { this.notifier.change(lazy); }
   notifyBook(id) { const b = this.books[id]; if (b) this.emit('library:book', this.publicBook(b)); }
 
   // ---------------------------------------------------------------- scan --
@@ -258,7 +255,11 @@ export class WebLibrary {
     (this._entries ||= new Map()).set(src.id, new Map(entries.map((e) => [e.relPath, e])));
     const present = new Set(entries.map((e) => e.relPath));
     let found = 0;
+    // the same name and size: where a book that moved comes from (inheritFromMissing); a breath for the picture now and then
+    this._byName = new IndexBy(() => Object.values(this.books), (b) => b.size + '|' + baseName(b.path).toLowerCase());
+    const breather = new Breather();
     for (const e of entries) {
+      await breather.turn();
       const ext = extName(e.name);
       const format = FORMAT_OF(ext);
       if (WEB_SKIP_FORMATS.has(format)) continue;
@@ -291,8 +292,12 @@ export class WebLibrary {
    *  Only a record that is really gone counts: one already marked missing, or one of this very folder whose file the
    *  listing no longer has (a twin in another folder, not scanned yet, keeps its own state). */
   inheritFromMissing(b, seen, present = null) {
-    for (const o of Object.values(this.books)) {
-      if (o.id === b.id || o.size !== b.size || baseName(o.path).toLowerCase() !== baseName(b.path).toLowerCase() || seen.has(o.id)) continue;
+    const index = this._byName || new IndexBy(() => Object.values(this.books), (x) => x.size + '|' + baseName(x.path).toLowerCase());
+    const twins = [...index.ids(b)];
+    index.add(b);
+    for (const oid of twins) {
+      const o = this.books[oid];
+      if (!o || o.id === b.id || o.size !== b.size || baseName(o.path).toLowerCase() !== baseName(b.path).toLowerCase() || seen.has(o.id)) continue;
       // gone: marked missing, or no longer in the listing of its folder (this one, or another folder scanned already)
       const oe = o.folderId === b.folderId ? present : (this.sources.get(o.folderId)?.available ? this._entries?.get(o.folderId) : null);
       const gone = o.missing || !!(oe && !oe.has(o.relPath));
@@ -350,6 +355,7 @@ export class WebLibrary {
     }
     if (!b) {
       this.scanState.active = false; this.scanState.phase = 'idle'; this.scanState.current = null;
+      this.notifier.settle();
       this._entries = null;
       this.emit('library:scan', this.scanState);
       return;
@@ -395,7 +401,7 @@ export class WebLibrary {
     this.scanState.done++;
     this.db.save();
     this.notifyBook(id);
-    this.notify();
+    this.notify(true);
   }
   async storeCover(b, result, generated) {
     try {

@@ -9,6 +9,8 @@ const FORMATS = ['pdf', 'epub', 'mobi', 'azw3', 'fb2', 'cbz', 'djvu', 'txt', 'md
 const DEFAULTS = { q: '', mode: 'meta', dept: 'all', fmt: 'all', status: 'all', sort: 'title', dir: 'asc' };
 /** the natural direction of each sort key (a second click on the column reverses it) */
 const NATURAL = { title: 'asc', author: 'asc', dept: 'asc', format: 'asc', pages: 'desc', progress: 'desc', lastRead: 'desc', added: 'desc' };
+/** rows of the list made at a time (a library may have ten thousand books) */
+const PAGE = 120;
 const STATUS = ['all', 'unread', 'reading', 'finished', 'borrowed'];
 
 export async function mount(root, s, params = {}) {
@@ -30,6 +32,7 @@ export async function mount(root, s, params = {}) {
   let list = null;
   let detail = null; // { el, id, onKey, unmount }
   let disposed = false;
+  let nearEnd = null;    // watches the end of the list (renderRows)
 
   const listView = h('div.term-catalog');
   root.appendChild(listView);
@@ -115,7 +118,7 @@ export async function mount(root, s, params = {}) {
     let res = [];
     try {
       if (st.mode === 'text') res = text ? ((await ctx.api.library.searchText(text)) || []) : [];
-      else if (text) res = ((await ctx.api.library.search(text)) || []).map((b) => ({ book: b }));
+      else if (text) res = ((await ctx.api.library.search(text, { limit: 20000 })) || []).map((b) => ({ book: b }));
       else res = books().map((b) => ({ book: b }));
     } catch (e) { console.warn('[catalog] search failed', e); }
     if (seq !== searchSeq || disposed) return;
@@ -131,12 +134,15 @@ export async function mount(root, s, params = {}) {
     if (st.fmt !== 'all') r = r.filter((x) => x.book.format === st.fmt);
     if (st.status === 'borrowed') r = r.filter((x) => inBasket(x.book));
     else if (st.status !== 'all') r = r.filter((x) => statusOf(x.book) === st.status);
-    const L = lang();
+    // one collator for the whole sort: localeCompare looks its language up again for each of 100,000 comparisons
+    const order = new Intl.Collator(lang()), shelves = new Intl.Collator(undefined, { numeric: true });
+    const by = (k) => (a, b) => order.compare(a[k] || '', b[k] || '');
+    const title = by('title'), author = by('author'), dept = by('department');
     const cmp = {
-      title: (a, b) => (a.title || '').localeCompare(b.title || '', L),
-      author: (a, b) => (a.author || '').localeCompare(b.author || '', L) || (a.title || '').localeCompare(b.title || '', L),
-      dept: (a, b) => (a.department || '').localeCompare(b.department || '', L) || (a.shelf || '').localeCompare(b.shelf || '', undefined, { numeric: true }) || (a.title || '').localeCompare(b.title || '', L),
-      format: (a, b) => (a.format || '').localeCompare(b.format || '') || (a.title || '').localeCompare(b.title || '', L),
+      title,
+      author: (a, b) => author(a, b) || title(a, b),
+      dept: (a, b) => dept(a, b) || shelves.compare(a.shelf || '', b.shelf || '') || title(a, b),
+      format: (a, b) => (a.format || '').localeCompare(b.format || '') || title(a, b),
       progress: (a, b) => (a.progress || 0) - (b.progress || 0),
       lastRead: (a, b) => (a.lastRead || 0) - (b.lastRead || 0),
       added: (a, b) => (a.addedAt || 0) - (b.addedAt || 0),
@@ -145,7 +151,7 @@ export async function mount(root, s, params = {}) {
     // the full-text search comes ranked: it keeps that order unless another column is chosen
     if (st.mode !== 'text' || st.sort !== 'title' || st.dir !== 'asc') {
       const sign = st.dir === 'desc' ? -1 : 1;
-      r = [...r].sort((a, b) => sign * cmp(a.book, b.book) || (a.book.title || '').localeCompare(b.book.title || '', L));
+      r = [...r].sort((a, b) => sign * cmp(a.book, b.book) || title(a.book, b.book));
     }
     return r;
   }
@@ -160,8 +166,7 @@ export async function mount(root, s, params = {}) {
         : T('Keine Treffer. Filter oder Suchbegriff ändern.', 'No results. Change the filters or the query.')));
       list = null; return;
     }
-    const shown = r.slice(0, 400);
-    const rows = shown.map(({ book: b, excerpt }) => {
+    const rowOf = ({ book: b, excerpt }) => {
       const row = h('div.term-grid.term-crow', { dataset: { id: b.id }, role: 'button' },
         h('span.term-cell.term-cell-cover', cover(b, ctx.api, 'term-cov-s')),
         h('span.term-cell.term-cell-title', h('span.term-ctitle', b.title || '?'), b.author ? h('span.term-cauthor', b.author) : null),
@@ -171,10 +176,21 @@ export async function mount(root, s, params = {}) {
         h('span.term-cell', inBasket(b) ? h('span.term-inbasket', { title: T('Im Korb', 'In the basket') }, icon('basket')) : null, (b.progress || 0) > 0 ? progress(b.progress) : h('span.term-dim', '·')));
       if (excerpt) row.appendChild(h('span.term-excerpt', '… ' + excerpt + ' …'));
       return row;
-    });
-    rowsEl.append(...rows);
-    if (shown.length < r.length) rowsEl.appendChild(h('div.term-dim.term-line', T('… {n} weitere (Suche eingrenzen)', '… {n} more (narrow the search)', { n: r.length - shown.length })));
-    list = keyList(rows, { onEnter: (row) => { sfx.click(); openDetail(row.dataset.id); } });
+    };
+    // a page of rows at a time: the next one comes when the end is near, with the wheel or with the arrow keys
+    const rows = [], rest = h('div.term-dim.term-line');
+    rowsEl.appendChild(rest);
+    const more = (upTo = rows.length + PAGE) => {
+      const next = r.slice(rows.length, Math.min(r.length, upTo)).map(rowOf);
+      rows.push(...next); rest.before(...next);
+      const left = r.length - rows.length;
+      rest.textContent = left > 0 ? T('… {n} weitere', '… {n} more', { n: left }) : '';
+      if (left <= 0) nearEnd?.disconnect();
+    };
+    nearEnd?.disconnect();
+    nearEnd = new IntersectionObserver((seen) => { if (seen.some((x) => x.isIntersecting) && rows.length < r.length) { more(); nearEnd.unobserve(rest); nearEnd.observe(rest); } }, { rootMargin: '1200px 0px' });
+    more(); nearEnd.observe(rest);
+    list = keyList(rows, { onChange: (i) => { if (i > rows.length - 20 && rows.length < r.length) more(); }, onEnter: (row) => { sfx.click(); openDetail(row.dataset.id); } });
   }
 
   // ---- detail -----------------------------------------------------------------------------------------------------
@@ -343,7 +359,7 @@ export async function mount(root, s, params = {}) {
   else if (!st.q) setTimeout(() => { if (!disposed && !detail) q.focus(); }, 0);
 
   return {
-    unmount() { disposed = true; clearTimeout(debounce); detail?.unmount?.(); },
+    unmount() { disposed = true; nearEnd?.disconnect(); clearTimeout(debounce); detail?.unmount?.(); },
     /** a history step inside the catalogue: filters, sorting, search, detail view */
     navigate(p) {
       const before = st.mode + '|' + st.q.trim();

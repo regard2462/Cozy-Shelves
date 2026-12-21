@@ -134,6 +134,7 @@ class SoftBloom extends UnrealBloomPass {
 import { M } from './materials.js';
 import * as F from './furniture.js';
 import { Parts, boxGeo, boxGeoUV, planeGeo, planeGeoUV, aabb, clamp, lerp } from './geo.js';
+import { answersTo } from './halls.js';
 import { buildLayout, HALL, PASSAGE, ROOM, ROOM_H, CASING_W, CASING_D } from './layout.js';
 import { BookShelves } from './books.js';
 import { Environment } from './environment.js';
@@ -527,7 +528,7 @@ export class World {
     this.library = library;
     if (opts.department !== undefined) this.department = opts.department;
     if (opts.recent) this.recent = opts.recent;
-    this.layout = buildLayout(library.departments, booksById, { department: this.department, recent: this.recent, shelves: this.settings?.shelves });
+    this.layout = buildLayout(library.departments, booksById, { department: this.department, hall: this.layout?.hall, recent: this.recent, shelves: this.settings?.shelves });
     this.department = this.layout.department;
     // which lamps get a real light depends on the graphics quality (furniture.js: tier)
     this.lampTier = lampTierFor(this.settings.graphics?.quality || this.quality);
@@ -601,7 +602,7 @@ export class World {
     if (!this.library || !this.layout || !this.shelfGroup) return false;
     const department = opts.department !== undefined ? opts.department : this.department;
     const recent = opts.recent || this.recent;
-    const next = buildLayout(this.library.departments, this.booksById, { department, recent, shelves: this.settings?.shelves });
+    const next = buildLayout(this.library.departments, this.booksById, { department, hall: this.layout.hall, recent, shelves: this.settings?.shelves });
     const prev = this.layout.bookcases;
     // the same cases in the same places (the free wall, its pictures and the panelling stay as they are)
     const same = next.bookcases.length === prev.length && next.bookcases.every((bc, i) => bc.id === prev[i].id && bc.x === prev[i].x && bc.z === prev[i].z) && next.allDepartments === this.layout.allDepartments;
@@ -775,7 +776,7 @@ export class World {
   /** Switch the book room to another department: only when the room shows one department at a time (a library too
    *  big for its walls). With all departments on the walls it only rebuilds the shelves (showDepartment walks there). */
   setDepartment(name) {
-    if (!this.library || (name === this.department && !this.layout?.allDepartments)) return false;
+    if (!this.library || (name === this.department && !this.layout?.allDepartments && this.runOf(name))) return false;
     if (this.refreshShelves({ department: name })) return true;
     // (a seated reader stays seated through the build, as with new books: setPose and sit() again put the eye at
     // standing height and glided it back down into the seat, with the sound of sitting down, after every switch)
@@ -785,12 +786,10 @@ export class World {
   /**
    * The wheel's choice when all departments stand in the room: walk (a short glide) to about 1.8 m in front of the
    * department's first case and face it; from outside the book room through `fade` (a fade to black and back).
-   * @returns false when the room shows one department at a time (then setDepartment switches it).
+   * @returns false when it does not stand in the room (another hall: then setDepartment switches to it).
    */
   showDepartment(name, fade) {
-    const L = this.layout;
-    if (!L?.allDepartments) return false;
-    const run = (L.departmentRuns || []).find((r) => r.name === name || r.id === name);
+    const run = this.runOf(name);
     if (!run) return false;
     const pose = this.departmentPose(run);
     this.actions.leaveSeat();
@@ -804,6 +803,16 @@ export class World {
     else jump();
     this.#setFocus(run.name);
     return true;
+  }
+  /** The run of cases of a department (its name or id; also one that shares its cases or goes over several halls). */
+  runOf(name) { return (this.layout?.departmentRuns || []).find((r) => answersTo(r, name)) || null; }
+  /** Swaps the hall for the one a book stands in. false when the book is on no shelf (or stands in the room already). */
+  goToHallOf(id) {
+    const L = this.layout;
+    if (!L?.halls || this.books.entry(id)) return false;
+    const want = L.shownAs?.get(id) || id;
+    const hall = L.halls.find((h, i) => i !== L.hall && h.ids().includes(want));
+    return hall ? this.setDepartment(hall.id) : false;
   }
   /** Where to stand for a department: about 1.8 m in front of its first case, facing it, on a free spot. */
   departmentPose(run) {
@@ -820,7 +829,7 @@ export class World {
   /** The department in front of the player (HUD chip, wheel): the case of the book under the crosshair, else the
    *  nearest case in view, a few times a second. */
   #trackDepartment(dt) {
-    if (!this.layout?.allDepartments) return;
+    if (!this.layout?.allDepartments && !this.layout?.halls) return;
     this.focusT = (this.focusT || 0) - dt;
     if (this.focusT > 0) return;
     this.focusT = 0.25;
@@ -1388,10 +1397,10 @@ export class World {
     const rc = this.layout.bookcases.find((b) => b.recent);
     // everything the drawing needs, with the texts in the current language (it is drawn on a later frame)
     const spec = {
-      title: tr({ de: 'Bücherzimmer', en: 'Book room' }), deps: tr({ de: 'Abteilungen', en: 'Departments' }),
+      title: dir.hall ? tr({ de: 'Saal {n} von {of}', en: 'Hall {n} of {of}' }, dir.hall) : tr({ de: 'Bücherzimmer', en: 'Book room' }), deps: tr({ de: 'Abteilungen', en: 'Departments' }),
       entries: dir.entries.map((e) => [String(e.n), tr(e.name), e.walls.map((w) => tr(wallName[w])).join(' · ')]),
       recent: [tr({ de: 'Zuletzt gelesen', en: 'Recently read' }), tr({ de: 'am Eingang', en: 'by the entrance' })],
-      hint: this.layout.emptyLibrary ? tr(ADD_BOOKS_HINT) : dir.all ? tr({ de: 'Tab: zu einer Abteilung gehen', en: 'Tab: walk to a department' }) : tr({ de: 'Tab: Abteilung wählen', en: 'Tab: choose a department' }),
+      hint: this.layout.emptyLibrary ? tr(ADD_BOOKS_HINT) : dir.all ? tr({ de: 'Tab: zu einer Abteilung gehen', en: 'Tab: walk to a department' }) : tr({ de: 'Tab: Abteilung oder Saal wählen', en: 'Tab: choose a department or a hall' }),
       entrance: tr({ de: 'Eingang', en: 'Entrance' }),
       runs: (this.layout.departmentRuns || []).map((r) => r.parts.map((pt) => { const a = pt.slots[0], b = pt.slots[pt.slots.length - 1]; return [a.x, a.z, a.rot, b.x, b.z]; })),
       // the runs' numbers in the list (one department in the room keeps its number there)

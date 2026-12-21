@@ -339,7 +339,7 @@ export async function mount(container, ctx, params = {}) {
         // the browser version reads the folder in the page; Firefox and Safari forget it when the page closes
         isWeb ? note(tr({ de: 'Im Browser bleiben die Bücher auf deinem Rechner und werden nur gelesen. Chromium-Browser (Edge, Chrome) merken sich den Ordner und fragen nach einem Neustart einmal nach der Erlaubnis; Firefox und Safari brauchen den Ordner nach jedem Neustart erneut. Word- und RTF-Dateien bleiben im Browser außen vor.', en: 'In the browser the books stay on your computer and are only read. Chromium browsers (Edge, Chrome) remember the folder and ask for permission once after a restart; Firefox and Safari need the folder again after every restart. Word and RTF files are left out in the browser.' })) : null,
         // calibre libraries and formats read through an installed calibre (calibre-settings.js)
-        ...(has('calibre') ? calibreSettingsRows({ api, note, groupTitle, keep }) : []),
+        ...(has('calibre') ? calibreSettingsRows({ api, note, groupTitle, keep, onFolders: (f) => { s.folders = f; render(); } }) : []),
         ...(has('webCovers') ? coverRows() : []),
         // the order in the shelves, the case "Gelesen", the reading goal, duplicate books (shelf-settings.js)
         ...shelfSettingsRows({ cur: () => s, set, toggle, groupTitle, note, debounced, ctx }),

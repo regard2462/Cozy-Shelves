@@ -704,7 +704,8 @@ export class Actions {
   /** Move the player in front of the shelf where a book stands */
   goToBook(id) {
     // a second copy of a book that stands once: to the copy on the shelf (layout.js shownAs)
-    const w = this.world; const e = w.books.entry(id) || w.books.entry(w.layout?.shownAs?.get(id)); if (!e) return false;
+    const w = this.world; w.goToHallOf(id);   // a large library: the book may stand in another hall
+    const e = w.books.entry(id) || w.books.entry(w.layout?.shownAs?.get(id)); if (!e) return false;
     const dist = 1.0;
     const p = e.pos.clone().addScaledVector(e.forward, dist); p.y = EYE;
     const yaw = Math.atan2(e.forward.x, e.forward.z); // face the shelf (look along -forward)

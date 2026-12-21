@@ -1,12 +1,13 @@
 // Deterministic library layout: one (small) great hall, a short passage and ONE book room.
-// The book room holds all departments along its walls (a very large library shows one department at a time,
-// picked with the radial menu, app/src/ui/wheel.js). Everything is described as data
+// The book room holds all departments along its walls (a very large library is divided into halls, halls.js, picked
+// with the radial menu, app/src/ui/wheel.js). Everything is described as data
 // (walls, floors, placements, slots, places, signs) and built by world.js.
 import { BOOKCASE, SHELF_LEVELS } from './furniture.js';
 import { seeded, hashStr } from './geo.js';
 import { hasCoverImage } from './book-art.js';
 import { BENCHES, JETTY, FEEDER, FIREBOWL } from './outdoor.js';
 import { addWaitingRun } from './empty-library.js';
+import { mergeSmall, splitLarge, divide, describe, hallOf, answersTo } from './halls.js';
 import { arrangeShelves, shelfOptions } from './shelf-arrange.js';
 
 // ---------------------------------------------------------------- dimensions -----------------------
@@ -40,7 +41,7 @@ export function bookHeight(book) {
  * Full layout.
  * @param departments  from api.library.getState()
  * @param booksById    id → book
- * @param opts         { department: string|null, recent: string[], shelves: settings.shelves (shelf-arrange.js) }
+ * @param opts         { department: string|null, hall: the hall shown so far (halls.js), recent: string[], shelves: settings.shelves (shelf-arrange.js) }
  */
 export function buildLayout(departments, booksById, opts = {}) {
   const L = {
@@ -61,6 +62,14 @@ export function arrangeFor(departments, booksById, shelves) {
   return arrangeShelves(departments, booksById, shelves, (ids) => packFull(ids, booksById).slice(0, ROWS_PER_CASE).reduce((a, r) => a + r.length, 0));
 }
 export { shelfOptions };
+
+/** The directory of a library in halls: the departments of this hall, then the other halls (as many as there is room for). */
+function hallEntries(L) {
+  const here = L.departmentRuns.map((r, i) => ({ n: i + 1, id: r.id, name: { de: r.name, en: r.nameEn }, walls: r.walls }));
+  const others = L.halls.filter((h, i) => i !== L.hall).slice(0, Math.max(3, 26 - here.length))
+    .map((h) => ({ n: `${h.n}.`, id: h.id, name: { de: `Saal ${h.n}: ${h.name.de}`, en: `Hall ${h.n}: ${h.name.en}` }, walls: [] }));
+  return [...here, ...others];
+}
 
 // ---------------------------------------------------------------- wall helpers ----------------------
 function wallBox(L, x, y, z, w, h, d, mat = 'wall', extra = {}) {
@@ -367,7 +376,7 @@ function buildTerrace(L) {
 // case, every shelf (sub folder) on a new row, the rows are filled from the top shelf down. Only as many cases as
 // the books need; the free wall carries pictures, plants and reading nooks. A department sign hangs above each
 // run of cases, a directory board in the passage lists where each department stands. A library that does not fit
-// into the room (some 3000 books and more) shows one department at a time again, chosen with the wheel.
+// into the room (some 3000 books and more) is divided into halls (halls.js), chosen with the wheel.
 const WALL_OFF = BOOKCASE.d / 2 + 0.03;          // case centre ↔ wall face
 const ROW_W = BOOKCASE.innerW - 0.06;            // usable width of a row
 const BOOK_GAP = 0.004;
@@ -558,17 +567,28 @@ function buildBookRoom(L, departments, booksById, opts) {
   let plans = deps.map((dp) => planDepartment(dp, booksById));
   let alloc = allocate(plans, segments);
   L.allDepartments = !!alloc;
+  L.halls = null; L.hall = 0;
+  let shownDeps = deps;
   if (!alloc) {
-    // too many books for the walls: one department at a time, as it used to be
-    const pick = deps.find((dp) => dp.name === opts.department) || deps.slice().sort((a, b) => b.count - a.count)[0];
-    plans = pick ? [planDepartment(pick, booksById)] : [];
     const capacity = segments.reduce((a, s) => a + s.slots.length, 0);
-    if (plans[0] && plans[0].cases > capacity) { plans[0].rows = plans[0].rows.slice(0, capacity * ROWS_PER_CASE); plans[0].cases = capacity; }   // room full
-    alloc = allocate(plans, segments) || [];
+    // very many small departments share the cases (halls.js); that alone may be enough
+    shownDeps = mergeSmall(deps, (dp) => dp.shelves.reduce((a, s) => a + packFull(s.bookIds.filter((id) => booksById[id]), booksById).length, 0), ROWS_PER_CASE);
+    if (shownDeps !== deps) plans = shownDeps.map((dp) => planDepartment(dp, booksById));
+    alloc = shownDeps !== deps ? allocate(plans, segments) : null;
+    L.allDepartments = !!alloc;
+    if (!alloc) {
+      // too many books for the walls: divided into halls, the room shows the one with the chosen department
+      const halls = divide(splitLarge(plans, capacity, ROWS_PER_CASE), capacity);
+      L.halls = describe(halls);
+      L.hall = hallOf(L.halls, opts.department, opts.hall);
+      plans = halls[L.hall] || [];
+      alloc = allocate(plans, segments) || [];
+    }
   }
-  L.department = L.allDepartments
-    ? (deps.some((dp) => dp.name === opts.department) ? opts.department : deps[0]?.name || null)
-    : (plans[0]?.dep.name || null);
+  const standing = plans.map((p) => p.dep);
+  const chosen = standing.find((dp) => answersTo(dp, opts.department));
+  // (the name that was asked for stays: a department of a shared case is found by its own name)
+  L.department = chosen ? (/^hall:/.test(opts.department) ? chosen.name : opts.department) : standing[0]?.name || null;
 
   const cases = [];
   const makeCase = (slot, dep) => {
@@ -597,7 +617,7 @@ function buildBookRoom(L, departments, booksById, opts) {
     // the parts of the run on each wall (a department that turns a corner gets a sign on both walls)
     const parts = [];
     for (const sl of slots) { const last = parts[parts.length - 1]; if (last && last.seg === sl.seg) last.slots.push(sl); else parts.push({ seg: sl.seg, wall: sl.wall, slots: [sl] }); }
-    L.departmentRuns.push({ id: plan.dep.id, name: plan.dep.name, nameEn: plan.dep.nameEn || plan.dep.name, cases: cs.map((c) => c.id), first: { x: slots[0].x, z: slots[0].z, rot: slots[0].rot }, walls: [...new Set(parts.map((p) => p.wall))], parts });
+    L.departmentRuns.push({ members: plan.dep.members || null, id: plan.dep.id, name: plan.dep.name, nameEn: plan.dep.nameEn || plan.dep.name, cases: cs.map((c) => c.id), first: { x: slots[0].x, z: slots[0].z, rot: slots[0].rot }, walls: [...new Set(parts.map((p) => p.wall))], parts });
   }
   // a library without books: a few empty cases wait on the left wall, with a sign and a card (empty-library.js)
   if (!deps.length) addWaitingRun(L, segments, makeCase);
@@ -673,10 +693,11 @@ function buildBookRoom(L, departments, booksById, opts) {
   L.directory = {
     x: PASSAGE.x + PASSAGE.w / 2 - 0.02, y: 1.48, z: (PASSAGE.z0 + PASSAGE.z1) / 2, rot: -Math.PI / 2, w: 1.8, h: 1.2,
     all: L.allDepartments,
-    // one department at a time: all of them are listed, the one in the room with its walls
+    // several halls: all of them are listed, and below the departments of the one shown here with their walls
+    hall: L.halls ? { n: L.hall + 1, of: L.halls.length } : null,
     entries: L.allDepartments
       ? L.departmentRuns.map((r, i) => ({ n: i + 1, id: r.id, name: { de: r.name, en: r.nameEn }, walls: r.walls }))
-      : deps.map((dp, i) => ({ n: i + 1, id: dp.id, name: { de: dp.name, en: dp.nameEn || dp.name }, walls: L.departmentRuns.find((r) => r.id === dp.id)?.walls || [] })),
+      : hallEntries(L),
     recentWall: 'front',
     readWall: rd ? 'front' : null,
   };

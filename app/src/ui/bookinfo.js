@@ -50,6 +50,8 @@ export async function mount(container, ctx, params = {}) {
     // publisher and series, also those the book catalogues filled in (web-covers.js)
     if (book.publisher) facts.push(String(book.publisher).slice(0, 48));
     if (book.series) facts.push(book.seriesIndex ? T('{s}, Band {n}', '{s}, volume {n}', { s: book.series, n: book.seriesIndex }) : book.series);
+    // the stars given in calibre (two points per star)
+    if (book.rating) facts.push('★'.repeat(Math.floor(book.rating / 2)) + (book.rating % 2 ? '½' : ''));
     if (book.readingSeconds) facts.push(T('gelesen: {t}', 'read: {t}', { t: formatDuration(book.readingSeconds) }));
     const progress = Math.round((book.progress || 0) * 100);
     const desc = h('div.rd-bi-desc', book.description || '');
@@ -72,6 +74,7 @@ export async function mount(container, ctx, params = {}) {
           catch (e) { console.warn('[bookinfo] poster', e?.message || e); }
         } }, '🖼 ' + T('Cover an die Wand', 'Cover on the wall')) : null,
         h('button.btn.ghost', { onclick: () => { deptOpen = !deptOpen; render(); } }, '🏷 ' + T('Abteilung ändern', 'Change department')),
+        book.calibreId && has('calibre') ? h('button.btn.ghost', { onclick: async () => { const ok = await api.invoke('calibre:show', book.id).catch(() => false); if (!ok) ctx.toast?.(T('calibre ließ sich nicht öffnen.', 'calibre could not be opened.')); } }, '📗 ' + T('In calibre zeigen', 'Show in calibre')) : null,
         // read or not: the case "Gelesen" (ui/shelves.js)
         readButton(book, async (read) => { const updated = await markRead(book, read); if (updated) Object.assign(book, updated); render(); })),
       deptOpen ? renderDept() : null,
