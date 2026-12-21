@@ -98,6 +98,11 @@ const put = (p, data) => { const f = path.join(tmp, p); fs.mkdirSync(path.dirnam
     assert.strictEqual((await P.get(addr, { Cookie: c.replace(/=\d+/, '=99999999999999') })).status, 401, 'a longer time needs a new signature');
     const tries = []; for (let i = 0; i < 6; i++) tries.push((await P.post('api/login', { password: 'x' + i })).status);
     assert.deepStrictEqual(tries, [401, 401, 401, 401, 401, 429]);
+    // opened together, their bodies held back: only one more is looked at
+    await new Promise((r) => setTimeout(r, 2100));
+    const late = Array.from({ length: 12 }, (_, i) => { let go; const body = new ReadableStream({ start(c) { go = () => { c.enqueue(new TextEncoder().encode(`{"password":"y${i}"}`)); c.close(); }; } }); return { go, r: fetch(P.base + 'api/login', { method: 'POST', body, duplex: 'half', headers: { 'X-Cozy-Shelves': '1' } }) }; });
+    await new Promise((r) => setTimeout(r, 150)); for (const l of late) l.go();
+    assert.strictEqual((await Promise.all(late.map((l) => l.r))).filter((r) => r.status === 401).length, 1);
     await P.server.shutdown();
     const Q = await start({ data: 'data-p', password: 'neu' });
     assert.strictEqual((await Q.get(addr, { Cookie: c })).status, 401, 'a new password logs out'); await Q.server.shutdown();
@@ -125,11 +130,48 @@ const put = (p, data) => { const f = path.join(tmp, p); fs.mkdirSync(path.dirnam
     assert.deepStrictEqual((await (await A.get('api/search-text?q=leuchtturm')).json()).map((h) => h.id), ['b1']);
     assert.strictEqual((await w('api/blob/text/big', Buffer.alloc(3 * 1048576))).status, 413);
   });
+  await test('deleted is remembered, a long name in any script has its place', async () => {
+    const w = (p, o) => fetch(A.base + p, { headers: { 'X-Cozy-Shelves': '1' }, ...o }), list = async () => (await A.get('api/blob/paintings')).json();
+    const name = 'Мой_длинный_вечер_у_маяка_на_берегу_северного_моря_зимой.png', at = 'api/blob/paintings/' + encodeURIComponent(name);
+    assert.strictEqual((await w(at, { method: 'PUT', body: 'x' })).status, 200); assert.deepStrictEqual((await list()).map((f) => [f.key, f.gone]), [[name, undefined]]);
+    await w(at, { method: 'DELETE' }); assert.deepStrictEqual((await list()).map((f) => [f.key, f.gone]), [[name, true]]);
+    await w(at, { method: 'PUT', body: 'y' }); assert.deepStrictEqual((await list()).map((f) => f.gone), [undefined], 'painted again');
+  });
+  await test('an older copy of the data folder is noticed, a full disk promises nothing', async () => {
+    const dir = path.join(tmp, 'data-old'), s = new State(dir).load();
+    const one = await s.exchange({ changes: [{ c: 'book', k: 'b', v: { progress: 0.1 } }] }); fs.cpSync(dir, dir + '-copy', { recursive: true });
+    const two = await s.exchange({ epoch: one.epoch, since: one.rev, changes: [{ c: 'book', k: 'b', base: 1, v: { progress: 0.9 } }] });
+    const old = new State(dir + '-copy').load(), r = await old.exchange({ epoch: two.epoch, since: two.rev });
+    assert.notStrictEqual(r.epoch, two.epoch); assert.strictEqual(r.changes.length, 1); assert.strictEqual(new State(dir + '-copy').load().epoch, r.epoch);
+    const file = s.file; s.file = path.join(dir, 'nowhere', 'x'); const err = console.error; console.error = () => {};
+    const ask = { epoch: two.epoch, since: two.rev, changes: [{ c: 'day', k: 'd', v: { seconds: 5 } }] };
+    await assert.rejects(s.exchange(ask), { status: 503 }); s.file = file; console.error = err;
+    await s.exchange(ask); assert.strictEqual(new State(dir).load().docs.get('day/d').v.seconds, 5, 'written once there is room again');
+  });
+  await test('a device (app/src/web/sync.js): a lost answer counts nothing twice, deletions wait for the server', async () => {
+    const D = await start({ data: 'data-d' }), kept = new Map();
+    globalThis.document = { baseURI: D.base }; globalThis.localStorage = { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v), removeItem: (k) => kept.delete(k) };
+    const { Sync, remote } = await import(pathToFileURL(path.join(__dirname, '../app/src/web/sync.js')).href);
+    const store = (data) => ({ data, get: (k) => data[k], save() {}, settled: async () => true });
+    const device = () => { const lib = { books: {}, db: store({ history: [] }), stats: store({ days: {} }), notify() {}, notifyBook() {} }; const s = new Sync({ lib, settings: store({}), onSettings() {} }); s.soon = () => {}; return s; };
+    const a = device(), b = device(), real = globalThis.fetch, warn = console.warn;
+    a.lib.books.x = { id: 'x', folderId: 'srv-b', readingSeconds: 100, progress: 0.1 }; a.lib.stats.data.days.d = { seconds: 100, books: {} };
+    assert(await a.run());
+    a.lib.books.x.readingSeconds = 160; a.lib.stats.data.days.d.seconds = 160;
+    globalThis.fetch = async (...x) => { await real(...x); throw new Error('the answer is lost'); }; console.warn = () => {};
+    assert.strictEqual(await a.run(), false); await remote.del('posters', 'p1');
+    globalThis.fetch = real; console.warn = warn;
+    a.lib.books.x.readingSeconds = 170; a.lib.stats.data.days.d.seconds = 170;
+    assert(await a.run()); assert(await b.run());
+    assert.deepStrictEqual([a, b].map((s) => [s.lib.books.x.readingSeconds, s.lib.stats.data.days.d.seconds]), [[170, 170], [170, 170]]);
+    assert(kept.has('cozy.deleted')); assert((await remote.list('posters')).gone.has('p1')); assert(!kept.has('cozy.deleted'));
+    delete globalThis.document; delete globalThis.localStorage; await D.server.shutdown();
+  });
   await test('a restart keeps everything, half a line at the end costs nothing', async () => {
     await A.server.shutdown();
     const file = path.join(tmp, 'data', 'state.jsonl'); fs.appendFileSync(file, '{"c":"book","k":"b2","re');
     const s = new State(path.join(tmp, 'data')).load(); assert.strictEqual(s.docs.get('book/b1').v.progress, 0.5);
-    for (let i = 0; i < 2500; i++) { const rev = s.docs.get('book/b1').rev; s.exchange({ epoch: s.epoch, since: s.rev, changes: [{ c: 'book', k: 'b1', base: rev, v: { progress: i } }] }); }
+    for (let i = 0; i < 2500; i++) { const rev = s.docs.get('book/b1').rev; await s.exchange({ epoch: s.epoch, since: s.rev, changes: [{ c: 'book', k: 'b1', base: rev, v: { progress: i } }] }); }
     await s.flush();
     assert(fs.readFileSync(file, 'utf8').split('\n').length < 1500, 'written new when it has grown');
     const t = new State(path.join(tmp, 'data')).load(); assert.strictEqual(t.docs.get('book/b1').v.progress, 2499); assert.strictEqual(t.rev, s.rev); assert.strictEqual(t.epoch, s.epoch);

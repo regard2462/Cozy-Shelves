@@ -71,7 +71,7 @@ export async function mount(container, ctx, params = {}) {
         h('button.btn.primary', { onclick: () => { bus.emit('book:open', { id: book.id }); ctx.close(); } }, '📖 ' + (progress > 0 && progress < 100 ? T('Weiterlesen', 'Continue reading') : T('Lesen', 'Read'))),
         book.borrowed
           ? h('button.btn', { onclick: () => { bus.emit('book:return', { id: book.id }); book.borrowed = false; ctx.toast?.(T('Zurück ins Regal gestellt', 'Returned to the shelf')); render(); } }, '↩ ' + T('Zurück ins Regal', 'Return to shelf'))
-          : h('button.btn', { onclick: () => { bus.emit('book:borrow', { id: book.id }); book.borrowed = true; ctx.toast?.(T('In den Korb gelegt', 'Added to the basket')); render(); } }, '🧺 ' + T('In den Korb', 'Add to basket')),
+          : h('button.btn', { onclick: () => { bus.emit('book:borrow', { id: book.id }); if (!ctx.state?.basket?.includes(book.id)) return; book.borrowed = true; ctx.toast?.(T('In den Korb gelegt', 'Added to the basket')); render(); } }, '🧺 ' + T('In den Korb', 'Add to basket')),
         ctx.state?.library?.departments?.length ? h('button.btn.ghost', { onclick: () => { if (!ctx.state.entered) bus.emit('world:enter'); bus.emit('world:goto-book', { id: book.id }); } }, '⌖ ' + T('Im Regal zeigen', 'Show on the shelf')) : null,
         coverUrl && ctx.posters ? h('button.btn.ghost', { onclick: async () => {
           try { const r = await fetch(coverUrl); if (!ctx.posters().take(await addPicture(await r.blob(), { title: book.title, bookId: book.id }))) return; ctx.close(); }
@@ -149,7 +149,8 @@ export async function mount(container, ctx, params = {}) {
     unmount() { offBook?.(); offLang?.(); },
     onKey(e) {
       if (picker.onKey(e)) return true;
-      if (e.key === 'Enter' && !deptOpen && !picker.open) { bus.emit('book:open', { id: book.id }); ctx.close(); return true; }
+      // (Enter on a button is that button's)
+      if (e.key === 'Enter' && !deptOpen && !picker.open && !e.target?.closest?.('button, a, input, select, textarea')) { bus.emit('book:open', { id: book.id }); ctx.close(); return true; }
       return false;
     },
   };

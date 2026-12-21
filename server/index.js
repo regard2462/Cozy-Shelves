@@ -142,8 +142,9 @@ function createServer({ web, data, folders = [], password = '', log = console.lo
     if (write && req.headers['x-cozy-shelves'] !== '1') throw new HttpError(403, 'missing X-Cozy-Shelves header');
     if (what === 'info') return json(req, res, allowed(req) ? { server: 1, version, login: false, password: !!password, folders: folders.map((f) => f.info()) } : { server: 1, login: true });
     if (what === 'login' && write) {
-      if (Date.now() < blockedUntil) { res.setHeader('Retry-After', Math.ceil((blockedUntil - Date.now()) / 1000)); throw new HttpError(429); }
       const given = (await bodyJson(req, 4096))?.password;
+      // (after the body has come: many requests held open would all have passed the look at the clock)
+      if (Date.now() < blockedUntil) { res.setHeader('Retry-After', Math.ceil((blockedUntil - Date.now()) / 1000)); throw new HttpError(429); }
       if (!password || !same(given ?? '', password)) {
         // from the fifth miss on every further one costs time, one minute at most
         if (++misses >= 5) blockedUntil = Date.now() + Math.min(60000, 2000 * 2 ** (misses - 5));
@@ -163,7 +164,7 @@ function createServer({ web, data, folders = [], password = '', log = console.lo
       const list = await f.list();
       return list ? json(req, res, list) : json(req, res, { error: 'unreadable' }, 503);
     }
-    if (what === 'sync' && write) return json(req, res, state.exchange(await bodyJson(req)));
+    if (what === 'sync' && write) return json(req, res, await state.exchange(await bodyJson(req)));
     if (what === 'events') {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
       res.write(`retry: 5000\ndata: ${state.rev}\n\n`);
@@ -177,7 +178,7 @@ function createServer({ web, data, folders = [], password = '', log = console.lo
       const p = state.blobPath(store, key);
       if (!p) throw new HttpError(404);
       if (req.method === 'PUT') { await state.putBlob(store, key, await body(req, state.maxBytes(store))); return json(req, res, { ok: true }); }
-      if (req.method === 'DELETE') { await fsp.rm(p, { force: true }); return json(req, res, { ok: true }); }
+      if (req.method === 'DELETE') { await state.delBlob(store, key); return json(req, res, { ok: true }); }
       const st = await fsp.stat(p).catch(() => null);
       if (!st) throw new HttpError(404);
       // the type is read from the bytes, never taken from whoever stored them; a cover's address carries its version

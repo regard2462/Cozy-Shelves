@@ -5,6 +5,8 @@
 //
 // A document is known by collection and key. `shadow` holds what the server was last known to have: a document that looks
 // different from its shadow was changed here. Nothing is ever deleted on the server.
+// A document that counts (reading time) keeps in its shadow also what was sent and not yet confirmed (`out`): when the
+// answer is lost, the server may have it all the same, and the same minutes must not be added twice.
 import { idb } from './idb.js';
 import { callJson, call } from './server.js';
 import { equal, mergeDoc } from './sync-merge.js';
@@ -19,19 +21,39 @@ export const isServerFolder = (id) => String(id || '').startsWith('srv-');
 
 export class Sync {
   /** @param o { lib: WebLibrary, settings: WebStore, onSettings() } */
-  constructor({ lib, settings, onSettings }) {
+  constructor({ lib, settings, onSettings, onBack }) {
+    this.onBack = onBack;
     this.lib = lib; this.settings = settings; this.onSettings = onSettings;
     this.shadow = new Map();        // 'c/k' → { rev, s: the JSON the server has }
     this.epoch = null; this.since = 0;
     this.dirty = true; this.running = null; this.timer = null;
     this.state = 'start';           // 'ok' | 'offline'
+    this.unsaved = new Map(); this.saver = null;
   }
   async load() {
     for (const [k, v] of await idb.entries('sync')) { if (k === '@') { this.epoch = v.epoch; this.since = v.since; } else this.shadow.set(k, v); }
     // everything that is saved may have to go to the server
     for (const store of [this.lib.db, this.lib.stats, this.settings]) store.onSave = () => { this.dirty = true; this.soon(); };
   }
-  soon(ms = 2500) { this.timer ||= setTimeout(() => { this.timer = null; this.run(); }, ms); }
+  soon(ms = 2500) {
+    const due = Date.now() + ms;
+    if (this.timer && this.due <= due) return;
+    clearTimeout(this.timer); this.due = due;
+    this.timer = setTimeout(() => { this.timer = null; this.run(); }, ms);
+  }
+  /** What the server holds is written down only after the documents themselves: were it the other way round, a crash in
+   *  between would leave an old document that looks like a change made here, and it would go to every device. */
+  #remember(entries) {
+    for (const [k, v] of entries) this.unsaved.set(k, v);
+    this.saver ||= (async () => {
+      while (this.unsaved.size) {
+        const take = new Map(this.unsaved); this.unsaved.clear();
+        const ok = await Promise.all([this.lib.db.settled(), this.lib.stats.settled(), this.settings.settled()]);
+        if (ok.includes(false) || !(await idb.putMany('sync', [...take]))) { this.unsaved = new Map([...take, ...this.unsaved]); return; }
+      }
+    })().finally(() => { this.saver = null; });
+    return this.saver;
+  }
 
   /** Every document of this device: [collection, key, value]. */
   * docs() {
@@ -50,7 +72,7 @@ export class Sync {
       const s = Sync.pack(c, v), was = this.shadow.get(c + '/' + k);
       if (was?.s === s) continue;
       // the same in another order of its keys: taken over, so that it is compared as text the next time
-      if (was && equal(JSON.parse(was.s), JSON.parse(s))) { was.s = s; continue; }
+      if (was?.s && equal(JSON.parse(was.s), JSON.parse(s))) { was.s = s; continue; }
       out.push({ c, k, base: was?.rev, s });
     }
     return out;
@@ -58,7 +80,7 @@ export class Sync {
 
   /** One exchange after the other until both sides agree. true when the server was reached. */
   run() {
-    this.running ||= this.#run().then((ok) => { this.state = ok ? 'ok' : 'offline'; return ok; }).finally(() => { this.running = null; if (this.dirty) this.soon(this.state === 'ok' ? 2500 : 30000); });
+    this.running ||= this.#run().then((ok) => { const back = ok && this.state === 'offline'; this.state = ok ? 'ok' : 'offline'; if (back) this.onBack?.(); return ok; }).finally(() => { this.running = null; if (this.dirty) this.soon(this.state === 'ok' ? 2500 : 30000); });
     return this.running;
   }
   async #run() {
@@ -76,6 +98,15 @@ export class Sync {
     } catch (e) { this.dirty = true; console.warn('[sync]', e?.message || e); return false; }
   }
   async #exchange(batch) {
+    const waiting = [];
+    for (const { c, k, s } of batch) {
+      if (c !== 'day' && !(c === 'book' && /"(readingSeconds|timesOpened)":[1-9]/.test(s))) continue;
+      const id = c + '/' + k, was = this.shadow.get(id) || {};
+      if (was.out?.includes(s)) continue;
+      const v = { ...was, out: [...(was.out || []), s].slice(-8) };
+      this.shadow.set(id, v); waiting.push([id, v]);
+    }
+    if (waiting.length) this.#remember(waiting);
     const r = await callJson('sync', { method: 'POST', json: { epoch: this.epoch, since: this.since, changes: batch.map(({ c, k, base, s }) => ({ c, k, base, v: JSON.parse(s) })) } });
     const store = [];
     // another memory on the server (a new data folder, a backup): what it was known to have says nothing any more
@@ -91,7 +122,8 @@ export class Sync {
     for (const { c, k, rev, v } of r.changes) {
       await breather.turn();
       const id = c + '/' + k, was = this.shadow.get(id);
-      const what = this.#apply(c, k, was ? JSON.parse(was.s) : undefined, v, { reset, many });
+      const came = was?.out?.find((s) => equal(JSON.parse(s), v)) || was?.s;
+      const what = this.#apply(c, k, came ? JSON.parse(came) : undefined, v, { reset, many });
       if (what === 'set') settings = true; else if (what === 'book') books = true;
       keep(id, { rev, s: JSON.stringify(v) });
     }
@@ -99,7 +131,7 @@ export class Sync {
     if (settings) { this.settings.save(); this.onSettings(); }
     if (r.changes.length) { this.lib.db.save(); this.lib.stats.save(); }
     if (books) this.lib.notify();
-    await idb.putMany('sync', store);
+    this.#remember(store);
   }
   /** A document of the server into this device's copy. @returns the collection when something is different now */
   #apply(c, k, base, theirs, { reset, many }) {
@@ -142,12 +174,27 @@ export class Sync {
   }
 }
 
+const late = {
+  read() { try { return JSON.parse(localStorage.getItem('cozy.deleted') || '[]'); } catch { return []; } },
+  write(l) { try { if (l.length) localStorage.setItem('cozy.deleted', JSON.stringify(l)); else localStorage.removeItem('cozy.deleted'); } catch { /* no storage */ } },
+  add(store, key) { this.write([...this.read().filter((x) => x[0] !== store || x[1] !== key), [store, key]].slice(-500)); },
+  take() { const l = this.read(); this.write([]); return l; },
+};
 /**
  * The files the server keeps (covers, text, posters, paintings). put() says whether it arrived; get() gives a Blob or null.
  */
 export const remote = {
   put: async (store, key, body) => { try { await call(`blob/${store}/${encodeURIComponent(key)}`, { method: 'PUT', body }); return true; } catch (e) { console.warn('[server] not stored', store, key, e?.message || e); return false; } },
   get: async (store, key) => { try { return await (await call(`blob/${store}/${encodeURIComponent(key)}`)).blob(); } catch { return null; } },
-  del: (store, key) => call(`blob/${store}/${encodeURIComponent(key)}`, { method: 'DELETE' }).catch(() => {}),
-  list: (store) => callJson(`blob/${store}`).catch(() => null),
+  del: async (store, key) => { try { await call(`blob/${store}/${encodeURIComponent(key)}`, { method: 'DELETE' }); return true; } catch { late.add(store, key); return false; } },
+  /** { have: Map key → { size, mtime }, gone: Map key → when it was deleted }, null without the server. */
+  list: async (store) => {
+    // what was deleted while the server was away
+    for (const [s, key] of late.take()) await remote.del(s, key);
+    try {
+      const have = new Map(), gone = new Map();
+      for (const x of await callJson(`blob/${store}`)) { if (x.gone) gone.set(x.key, x.mtime); else have.set(x.key, x); }
+      return { have, gone };
+    } catch { return null; }
+  },
 };

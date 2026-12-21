@@ -83,7 +83,13 @@ export class Posters {
     const job = m.userData.job = {};
     try {
       const r = rec || await picture(p.img);
-      if (!r) { this.gone.add(p.img); return; }
+      if (!r) {
+        // (from another device: the list can be here before the picture is)
+        this.gone.add(p.img); m.userData.want = null;
+        if ((m.userData.tries = (m.userData.tries || 0) + 1) < 6) setTimeout(() => { if (!m.userData.dropped && !m.userData.want) this.#paint(m, p); }, 10000 * m.userData.tries);
+        return;
+      }
+      this.gone.delete(p.img);
       const c = await drawPicture(r, px, p.edge);
       if (m.userData.job !== job || m.userData.dropped) return;
       const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;

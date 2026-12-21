@@ -1,6 +1,6 @@
 // Footsteps, one footfall per step, built sample by sample (synth.js) for the surface under the feet. Since 0.9 a
 // footfall is a single soft tread, as of soft soles: a muffled low thump (noise through a low pass) that rises over a
-// moment and fades, and outdoors a quiet, dark rustle of the ground (gravel and snow give it a gentle, grainy flutter).
+// moment and fades, and outdoors a quiet, dark rustle of the ground (gravel gives it a gentle, grainy flutter; snow has none).
 // No ringing boards, no grains as clicks, no pings, nothing bright: the earlier steps (a sine thump in 0.6, a strike
 // with ringing modes and sine grains until 0.8) sounded hard and squeaked on the garden path.
 //   surface: 'wood' (parquet and every wooden floor) | 'carpet' (rugs) | 'cushion' (seats, walked on) |
@@ -22,8 +22,9 @@ export const SURFACES = {
   pebbles: { thump: [300, 0.022, 0.07], rustle: [800, 0.7, 0.26, 0.08, 0.6], level: 0.7 },
   grass: { thump: [230, 0.026, 0.075], rustle: [850, 0.6, 0.24, 0.1, 0.25], level: 0.45 },
   earth: { thump: [260, 0.024, 0.07], rustle: [650, 0.6, 0.12, 0.08, 0.3], level: 0.5 },
-  snow: { thump: [220, 0.03, 0.12], rustle: [800, 0.6, 0.3, 0.12, 0.7], level: 0.6 },
-  ice: { thump: [360, 0.02, 0.065], rustle: [1100, 0.7, 0.1, 0.06, 0.3], level: 0.7 },
+  // (snow swallows: a soft, dark tread without any rustle; its grainy crunch sounded like a crackling loudspeaker)
+  snow: { thump: [190, 0.034, 0.1], level: 0.42 },
+  ice: { thump: [330, 0.02, 0.065], level: 0.6 },
 };
 export const SURFACE_NAMES = Object.keys(SURFACES);
 // where puddles stand in the rain (the others only get wet)

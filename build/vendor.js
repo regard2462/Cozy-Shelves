@@ -33,6 +33,14 @@ for (const [name, weights] of Object.entries(fonts)) {
     }
   }
 }
+// the further reading fonts of the Aa menu: only the files the reader asks for (ui/reader/reader-styles.js), no css
+for (const f of require('../app/src/ui/reader/more-fonts.json')) {
+  if (fonts[f.pkg]) continue;
+  for (const face of f.faces) for (const sub of f.ext === false ? ['latin'] : ['latin', 'latin-ext']) {
+    const file = path.join('files', `${f.pkg}-${sub}-${face}.woff2`);
+    copy(path.join(nm, '@fontsource', f.pkg, file), path.join(out, 'fonts', f.pkg, file));
+  }
+}
 fs.writeFileSync(path.join(out, 'fonts', 'fonts.css'), fontCss.join('\n') + '\n');
 
 // chessground assets (CSS + piece SVGs)

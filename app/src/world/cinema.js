@@ -14,6 +14,7 @@ import { mediaPlayer } from '../media/media-player.js';
 import { M } from './materials.js';
 import { twoSided } from './two-sided.js';
 import { Parts, boxGeo, cylGeo, sphereGeo, planeGeo, clamp, easeInOut } from './geo.js';
+import { outside as isOutside } from './outdoor.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 
@@ -351,13 +352,14 @@ export class Cinema {
       u.uTime.value += dt;
     }
 
-    // sound: full in front of the screen, fainter across the hall, faint in the book room
+    // sound: full in front of the screen, softer further away, and to be followed everywhere: in the last corner of the
+    // book room, upstairs and out in the garden
     let gain = 1;
     if (this.active && this.centre) {
       const cam = w.camera.position;
       const d = cam.distanceTo(this.centre);
-      gain = d < 5.5 ? 1 : clamp(1 - (d - 5.5) / 16, 0.2, 1);
-      if (cam.z < -9.1) gain *= 0.6;          // behind the passage walls
+      gain = clamp(1 - (d - 6) / 50, 0.6, 1);
+      if (cam.z < -9.1 || isOutside(cam.x, cam.z)) gain *= 0.85;   // behind a wall
     }
     if (Math.abs(gain - this.gainApplied) > 0.01) { this.gainApplied = gain; mediaPlayer.setSpatialGain(gain); }
   }

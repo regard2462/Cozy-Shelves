@@ -100,24 +100,29 @@ export async function mount(container, ctx, params = {}) {
     }
   }
 
+  let searchSeq = 0;
   async function doSearch(q) {
-    st.query = q.trim(); if (!st.query) { st.results = []; renderShows(); return; }
+    st.query = q.trim(); if (!st.query) { searchSeq++; st.searching = false; st.results = []; renderShows(); return; }
     record();
+    const mine = ++searchSeq;
     st.searching = true; renderShows();
-    try { st.results = await api.podcasts.search(st.query, i18n.lang); }
-    catch (e) { st.results = []; toast(tr({ de: 'Suche fehlgeschlagen: ', en: 'Search failed: ' }) + e.message); }
-    st.searching = false; renderShows();
+    let found = [];
+    try { found = await api.podcasts.search(st.query, i18n.lang); }
+    catch (e) { if (mine !== searchSeq) return; toast(tr({ de: 'Suche fehlgeschlagen: ', en: 'Search failed: ' }) + e.message); }
+    // (a slow answer to an earlier search)
+    if (mine !== searchSeq) return;
+    st.results = found; st.searching = false; renderShows();
   }
 
   // ---- right column: show + episodes ---------------------------------------------------------------------------
-  async function openShow(p) {
+  async function openShow(p, { force = false } = {}) {
     sfx('click');
     st.show = { ...p }; st.episodes = []; st.epError = null; st.epLoading = true;
     record();
     renderShows(); renderDetail();
     const token = ++st.token;
     try {
-      const res = await api.podcasts.episodes(p.feedUrl);
+      const res = await api.podcasts.episodes(p.feedUrl, { force });
       if (token !== st.token) return;
       st.show = { ...p, ...res.show, artwork: p.artwork || res.show?.artwork, feedUrl: p.feedUrl };
       st.episodes = res.episodes || [];
@@ -141,7 +146,7 @@ export async function mount(container, ctx, params = {}) {
           h('button.btn.small', { class: subscribed ? '' : 'primary', title: subscribed ? tr({ de: 'Du hast diesen Podcast abonniert', en: 'You subscribe to this podcast' }) : '', onclick: () => toggleSub(p) }, subscribed ? tr({ de: 'Abonnement beenden', en: 'Unsubscribe' }) : '+ ' + tr({ de: 'Abonnieren', en: 'Subscribe' })),
           p.link || p.homepage ? h('button.btn.small.ghost', { title: p.link || p.homepage, onclick: () => openInApp(p.link || p.homepage, ctx, { from: 'podcasts', title: p.title }) }, '📖 ' + tr({ de: 'Website', en: 'Website' })) : null,
           p.link || p.homepage ? h('button.btn.small.ghost', { title: externalLabel(), onclick: () => openSystemBrowser(api, p.link || p.homepage) }, '↗') : null,
-          h('button.btn.small.ghost', { onclick: () => openShow({ ...p }), title: tr({ de: 'Folgen neu laden', en: 'Reload episodes' }) }, '↻'),
+          h('button.btn.small.ghost', { onclick: () => openShow({ ...p }, { force: true }), title: tr({ de: 'Folgen neu laden', en: 'Reload episodes' }) }, '↻'),
           st.episodes.length ? h('span.muted.small', `${st.episodes.length} ${tr({ de: 'Folgen', en: 'episodes' })}`) : null,
         )),
     );

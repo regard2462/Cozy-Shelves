@@ -474,7 +474,7 @@ export class Actions {
       t += dt;
       if (t < 0.9) { const k = easeInOut(t / 0.9); mesh.position.lerpVectors(from, out, k); mesh.quaternion.slerpQuaternions(q0, e.quat, k); const s = 0.3 + k * 0.7; mesh.scale.set(s, s, s); }
       else if (t < 1.2) { const k = easeOut((t - 0.9) / 0.3); mesh.position.lerpVectors(out, e.pos, k); mesh.scale.set(1, 1, 1); }
-      else { w.dynamic.remove(mesh); disposeBookMesh(mesh); w.books.setHidden(id, false); w.opts.onSfx?.('book-place'); return true; }
+      else { w.dynamic.remove(mesh); disposeBookMesh(mesh); if (!this.basket.includes(id)) w.books.setHidden(id, false); w.opts.onSfx?.('book-place'); return true; }
       return false;
     } });
   }

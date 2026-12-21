@@ -2,7 +2,7 @@
 // live preview, line height, justification, hyphenation, pages or scrolling, one or two columns, and for PDFs the switch
 // of the text view (reader-textview.js). Used by reader-panel.js renderSettings().
 import { h } from '../../core/dom.js';
-import { FONTS, FONT_SIZES, PAGE_WIDTHS, DEFAULTS, fontLabel, ensureUiFonts } from './reader-styles.js';
+import { FONTS, moreFonts, FONT_SIZES, PAGE_WIDTHS, DEFAULTS, fontLabel, ensureUiFonts } from './reader-styles.js';
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
@@ -21,11 +21,28 @@ export function switchRow(label, on, onclick, hint = '') {
 export function typographyGroups(R, { settings, set, live, group, seg }) {
   const { T } = R;
   ensureUiFonts();
-  const fonts = h('div.rd-fonts', { role: 'radiogroup', 'aria-label': T('Schrift', 'Font') },
-    Object.keys(FONTS).map((k) => h('button.rd-font', {
-      type: 'button', role: 'radio', 'aria-checked': settings.font === k ? 'true' : 'false', class: settings.font === k ? 'active' : '',
-      style: { fontFamily: FONTS[k].family }, title: FONTS[k].title || fontLabel(k), dataset: { font: k }, onclick: () => set('font', k),
-    }, fontLabel(k))));
+  const fontButton = (k) => h('button.rd-font', {
+    type: 'button', role: 'radio', 'aria-checked': settings.font === k ? 'true' : 'false', class: settings.font === k ? 'active' : '',
+    style: { fontFamily: FONTS[k].family }, title: FONTS[k].title || fontLabel(k), dataset: { font: k }, onclick: () => { R.moreFontsAt = more.scrollTop; set('font', k); },
+  }, fontLabel(k));
+  // a handful of fonts, the chosen one among them; all the others wait behind a button
+  const more = h('div.rd-more-fonts', { id: 'rd-more-fonts' });
+  const fillMore = () => {
+    more.classList.toggle('hidden', !R.moreFonts);
+    // (drawn only when it is open: each name is written in its own font, which has to be loaded for it)
+    if (!R.moreFonts || more.childElementCount) return;
+    for (const [id, title] of [['serif', T('Mit Serifen', 'Serif')], ['sans', T('Ohne Serifen', 'Sans serif')], ['easy', T('Leicht lesbar', 'Easy to read')], ['special', T('Besondere', 'Special')]]) {
+      more.append(h('div.rd-more-title', title), h('div.rd-fonts', { role: 'radiogroup', 'aria-label': title }, moreFonts(id).map(fontButton)));
+    }
+    requestAnimationFrame(() => { more.scrollTop = R.moreFontsAt ?? Math.max(0, (more.querySelector('.active')?.offsetTop || 0) - more.offsetTop - 60); });
+  };
+  const moreButton = h('button.rd-more-btn', { type: 'button', 'aria-expanded': R.moreFonts ? 'true' : 'false', 'aria-controls': 'rd-more-fonts', onclick: () => {
+    R.moreFonts = !R.moreFonts; R.moreFontsAt = null; moreButton.setAttribute('aria-expanded', R.moreFonts ? 'true' : 'false'); fillMore();
+  } }, T('Weitere Schriften', 'More fonts'), h('span.rd-more-arrow', '⌄'));
+  const fonts = h('div.rd-font-box',
+    h('div.rd-fonts', { role: 'radiogroup', 'aria-label': T('Schrift', 'Font') }, Object.keys(FONTS).filter((k) => !FONTS[k].more || k === settings.font).map(fontButton)),
+    moreButton, more);
+  fillMore();
 
   const sizeVal = h('span.rd-set-value.rd-size-val', `${settings.fontSize} px`);
   const sizeRange = h('input.range.rd-range.rd-size-range', {

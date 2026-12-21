@@ -23,6 +23,8 @@ export function migrateReader(r) {
   return true;
 }
 
+import MORE from './more-fonts.json';
+
 export const THEMES = {
   white: { bg: '#ffffff', fg: '#161616', fg2: '#4d4d4d', link: '#2c5d8c', rule: 'rgba(0,0,0,.22)' },
   paper: { bg: '#f4ecdb', fg: '#2a2016', fg2: '#5b4a39', link: '#8a5a2b', rule: 'rgba(60,40,20,.25)' },
@@ -54,6 +56,17 @@ export const FONTS = {
   sans: { label: 'Segoe UI', family: '"Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif', system: 'Segoe UI', fallback: 'Sans', cw: 0.48 },
 };
 
+// The further fonts behind "Weitere Schriften" in the Aa menu. Bundled ones: more-fonts.json, the files come from
+// Fontsource (build/vendor.js); and fonts of the operating system, shown only where they are installed.
+const GENERIC = { serif: 'Georgia, serif', sans: '"Segoe UI", system-ui, sans-serif', easy: '"Segoe UI", system-ui, sans-serif', special: 'Georgia, serif' };
+for (const f of MORE) FONTS[f.pkg] = { label: f.name, family: `"${f.name}", ${GENERIC[f.group]}`, name: f.name, pkg: f, more: f.group, cw: 0.48 };
+for (const [name, group] of [['Georgia', 'serif'], ['Times New Roman', 'serif'], ['Cambria', 'serif'], ['Constantia', 'serif'], ['Charter', 'serif'], ['Iowan Old Style', 'serif'], ['Baskerville', 'serif'], ['Hoefler Text', 'serif'],
+  ['Calibri', 'sans'], ['Verdana', 'sans'], ['Tahoma', 'sans'], ['Trebuchet MS', 'sans'], ['Candara', 'sans'], ['Arial', 'sans'], ['Avenir Next', 'sans'], ['Helvetica Neue', 'sans'], ['Comic Sans MS', 'special'], ['Courier New', 'special']]) {
+  FONTS['sys-' + name.toLowerCase().replace(/ /g, '-')] = { label: name, family: `"${name}", ${GENERIC[group]}`, system: name, fallback: name, more: group, own: true, cw: 0.48 };
+}
+/** The further fonts of a group that can be used here: [key, …] by name. */
+export const moreFonts = (group) => Object.keys(FONTS).filter((k) => FONTS[k].more === group && (!FONTS[k].own || systemFont(FONTS[k].system))).sort((a, b) => FONTS[a].label.localeCompare(FONTS[b].label));
+
 const LATIN = 'U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD';
 const LATIN_EXT = 'U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF';
 
@@ -67,6 +80,13 @@ export function fontFaces(key = 'garamond') {
     const base = new URL('vendor/fonts/eb-garamond/files/', document.baseURI).href;
     const face = (weight, style, subset, range) => `@font-face { font-family: "EB Garamond"; font-style: ${style}; font-weight: ${weight}; font-display: swap; src: url("${base}eb-garamond-${subset}-${weight}-${style}.woff2") format("woff2"); unicode-range: ${range}; }`;
     for (const [w, s] of [[400, 'normal'], [400, 'italic'], [500, 'normal'], [600, 'normal'], [700, 'normal'], [700, 'italic']]) out.push(face(w, s, 'latin', LATIN), face(w, s, 'latin-ext', LATIN_EXT));
+  } else if (f?.pkg) {
+    const base = new URL(`vendor/fonts/${f.pkg.pkg}/files/`, document.baseURI).href;
+    for (const face of f.pkg.faces) for (const [subset, range] of [['latin', LATIN], ['latin-ext', LATIN_EXT]]) {
+      if (subset === 'latin-ext' && f.pkg.ext === false) continue;
+      const [w, s] = face.split('-');
+      out.push(`@font-face { font-family: "${f.name}"; font-style: ${s}; font-weight: ${w}; font-display: swap; src: url("${base}${f.pkg.pkg}-${subset}-${face}.woff2") format("woff2"); unicode-range: ${range}; }`);
+    }
   } else if (f?.dir) {
     const base = new URL(`data/fonts/${f.dir}/`, document.baseURI).href;
     for (const [w, s] of [[400, 'normal'], [400, 'italic'], [700, 'normal'], [700, 'italic']]) {
@@ -85,7 +105,7 @@ export function ensureUiFonts() {
   if (document.getElementById('rd-reading-fonts')) return;
   const style = document.createElement('style');
   style.id = 'rd-reading-fonts';
-  style.textContent = Object.keys(FONTS).filter((k) => FONTS[k].dir).map((k) => fontFaces(k)).join('\n');
+  style.textContent = Object.keys(FONTS).filter((k) => FONTS[k].dir || FONTS[k].pkg).map((k) => fontFaces(k)).join('\n');
   document.head.append(style);
 }
 
@@ -120,7 +140,7 @@ export function charWidth(key) {
   if (widthCache.has(key)) return widthCache.get(key);
   if (typeof document === 'undefined') return f.cw;   // the tests in Node
   // a bundled face must be known to the document first: else check() says "loaded" and the fallback is measured
-  if (f.dir) ensureUiFonts();
+  if (f.dir || f.pkg) ensureUiFonts();
   const face = f.name || (key === 'garamond' ? 'EB Garamond' : null);
   const loaded = !face || document.fonts?.check?.(`100px "${face}"`);
   if (loaded) {
@@ -138,7 +158,7 @@ export function loadFont(key) {
   const f = FONTS[key];
   const face = f?.name || (key === 'garamond' ? 'EB Garamond' : null);
   if (!face || !document.fonts?.load) return Promise.resolve();
-  if (f?.dir) ensureUiFonts();
+  if (f?.dir || f?.pkg) ensureUiFonts();
   return Promise.all([document.fonts.load(`400 100px "${face}"`), document.fonts.load(`italic 400 100px "${face}"`)]).then(() => { widthCache.delete(key); }).catch(() => {});
 }
 

@@ -57,14 +57,15 @@ export async function mount(container, ctx, params = {}) {
   const keep = (off) => { if (typeof off === 'function') sectionOffs.push(off); return off; };
   const dropSection = () => { for (const off of sectionOffs) { try { off(); } catch (e) { console.warn('[settings]', e); } } sectionOffs = []; };
 
-  // debounced writers – every timer is tracked so a closed panel can never write settings afterwards
-  const timers = new Set();
+  // debounced writers: what still waits when the panel closes is written then (unmount)
+  const timers = new Map();
   const debounced = (fn, ms = 250) => {
     let tm = null;
     return (v) => {
       if (tm) { clearTimeout(tm); timers.delete(tm); }
-      tm = setTimeout(() => { timers.delete(tm); tm = null; fn(v); }, ms);
-      timers.add(tm);
+      const write = () => { timers.delete(tm); tm = null; fn(v); };
+      tm = setTimeout(write, ms);
+      timers.set(tm, write);
     };
   };
 
@@ -561,7 +562,7 @@ export async function mount(container, ctx, params = {}) {
   return {
     unmount() {
       offLang(); offSettings?.(); dropSection();
-      for (const tm of timers) clearTimeout(tm);
+      for (const [tm, write] of [...timers]) { clearTimeout(tm); try { write(); } catch (e) { console.warn('[settings]', e); } }
       timers.clear();
     },
   };

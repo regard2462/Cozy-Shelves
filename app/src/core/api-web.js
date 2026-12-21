@@ -77,7 +77,7 @@ export async function installWebApi() {
   const syncTheme = () => { try { localStorage.setItem('lesesaal.theme', settings.data?.ui?.theme || 'sepia'); } catch {} };
   const lib = new WebLibrary({ settings, emit, before: !hasServer() ? null : async (l) => {
     // the memory of the other devices comes first: what they have read in need not be opened here again
-    sync = new Sync({ lib: l, settings, onSettings: () => { syncTheme(); emit('settings:changed', settings.get()); } });
+    sync = new Sync({ lib: l, settings, onSettings: () => { syncTheme(); emit('settings:changed', settings.get()); }, onBack: () => l.serverBack() });
     sync.fresh = fresh;
     await sync.load();
     if (server) await Promise.race([sync.run(), new Promise((r) => setTimeout(r, 20000))]); else sync.soon(30000);
@@ -143,7 +143,7 @@ export async function installWebApi() {
     url: async (p) => p,
     savePainting: async (dataUrl, name) => {
       // letters of every script stay: the gallery shows the file name as the title
-      const file = String(name || 'aquarell-' + Date.now()).replace(/[^\p{L}\p{N}.-]+/gu, '_') + '.png';
+      const file = String(name || 'aquarell-' + Date.now()).replace(/[^\p{L}\p{N}.-]+/gu, '_').slice(0, 70) + '.png';
       await idb.put('paintings', file, { name: file, dataUrl, mtime: Date.now() });
       if (hasServer()) remote.put('paintings', file, await (await fetch(dataUrl)).blob());
       return { path: file, url: dataUrl };
@@ -151,10 +151,14 @@ export async function installWebApi() {
     paintings: async () => {
       const list = ((await idb.getAll('paintings')) || []).filter((p) => p && p.dataUrl).map((p) => ({ path: p.name, name: p.name, url: p.dataUrl, mtime: p.mtime || 0 }));
       if (hasServer()) {
-        const there = (await remote.list('paintings')) || [], here = new Set(list.map((p) => p.name)), names = new Set(there.map((p) => p.key));
-        for (const p of there) if (!here.has(p.key)) list.push({ path: p.key, name: p.key, url: blobAddress('paintings', p.key, p.mtime), mtime: p.mtime });
-        // painted while the server was away
-        for (const p of list) if (here.has(p.name) && !names.has(p.name)) fetch(p.url).then((r) => r.blob()).then((b) => remote.put('paintings', p.name, b));
+        const there = await remote.list('paintings');
+        if (!there) return list.sort((a, b) => b.mtime - a.mtime);
+        const here = new Set(list.map((p) => p.name)), names = there.have;
+        for (const p of names.values()) if (!here.has(p.key)) list.push({ path: p.key, name: p.key, url: blobAddress('paintings', p.key, p.mtime), mtime: p.mtime });
+        // painted while the server was away, or deleted on another device
+        for (const p of [...list]) if (here.has(p.name) && !names.has(p.name)) {
+          if (there.gone.get(p.name) > p.mtime) { list.splice(list.indexOf(p), 1); await idb.del('paintings', p.name); } else fetch(p.url).then((r) => r.blob()).then((b) => remote.put('paintings', p.name, b));
+        }
       }
       return list.sort((a, b) => b.mtime - a.mtime);
     },

@@ -410,9 +410,9 @@ module.exports = async ({ app, page, shot, sleep }) => {
     // spectrum, so the tone is measured by build/steps-check.js (in npm test); here the onset and the spread count
     check('wood: little energy above 4 kHz, a soft onset (0.6: a short tonal knock)', steps.wood.above4k < 0.06 && steps.wood.first4ms < 0.12 && steps.wood.span[0] > steps.old.span_ms * 1.5 && steps.old.flatness < 0.02 && steps.old.span_ms < 50, { wood: steps.wood, old: steps.old });
     check('carpet is much quieter than the parquet', steps.carpet.peak < steps.wood.peak * 0.45, { carpet: steps.carpet.peak, wood: steps.wood.peak });
-    // since 0.9 the gravel path and the snow rustle softly (the bright sine grains of 0.8 squeaked on the garden path):
+    // since 0.9 the gravel path rustles softly, the snow no longer at all (the bright sine grains of 0.8 squeaked on the garden path):
     // brighter than the wooden floor, the snow drawn out, the jetty low
-    check('gravel and snow rustle (brighter than wood, the snow drawn out), the jetty sounds low', steps.gravel.centroid > steps.wood.centroid && steps.snow.span[1] > 150 && steps.jetty.centroid < steps.wood.centroid, { gravel: steps.gravel, snow: steps.snow, jetty: steps.jetty.centroid, wood: steps.wood.centroid });
+    check('gravel rustles (brighter than wood), the snow does not, the jetty sounds low', steps.gravel.centroid > steps.wood.centroid && steps.snow.centroid < steps.wood.centroid && steps.jetty.centroid < steps.wood.centroid, { gravel: steps.gravel, snow: steps.snow, jetty: steps.jetty.centroid, wood: steps.wood.centroid });
 
     // the voices of the garden: within their range of pitch, not silent, not clipping
     const voices = { blackbird: [1100, 7500], robin: [2400, 8500], greattit: [2900, 6800], chaffinch: [2200, 6500], chiffchaff: [3300, 7000], wren: [3200, 8800], pigeon: [350, 1300], sparrow: [2800, 7000], crow: [300, 3000], cuckoo: [480, 800], owl: [450, 1400], 'owl-female': [1200, 2600], frog: [120, 2200], treefrog: [1500, 3200], duck: [250, 3000], moorhen: [600, 3500], lap: [120, 1600] };

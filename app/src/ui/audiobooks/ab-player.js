@@ -333,7 +333,7 @@ function createPlayer() {
     chapterAt: (sec) => chapterAt(sec),
     /** Mark an audiobook (the loaded one or any other) as finished or not. */
     markFinished(id, done) {
-      if (book && book.id === id) { if (done) { audio.pause(); finished = true; save({ done: true }); } else { finished = false; abStore.saveProgress(id, { reset: true }); } emit(); return; }
+      if (book && book.id === id) { if (done) { if (!audio.paused) { quietPauses++; audio.pause(); } finished = true; save({ done: true }); } else { finished = false; abStore.saveProgress(id, { reset: true }); } emit(); return; }
       if (done) { const b = abStore.get(id); abStore.saveProgress(id, { finished: true, position: b?.duration || 0 }); } else abStore.saveProgress(id, { reset: true });
     },
   };

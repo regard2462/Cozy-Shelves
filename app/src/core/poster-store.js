@@ -33,9 +33,13 @@ export const pictures = async () => {
   const list = (await run('readonly', (s) => s.getAll())) || [];
   const there = remote ? await remote.list('posters') : null;
   if (there) {
-    const names = new Set(there.map((x) => x.key)), here = new Set(list.map((x) => x.id));
-    for (const n of names) if (n.endsWith('.json') && !here.has(n.slice(0, -5))) { const rec = await fetchPicture(n.slice(0, -5)); if (rec) list.push(rec); }
-    for (const rec of list) if (!names.has(rec.id + '.json')) send(rec);   // hung while the server was away
+    const names = there.have, here = new Set(list.map((x) => x.id));
+    for (const n of names.keys()) if (n.endsWith('.json') && !here.has(n.slice(0, -5))) { const rec = await fetchPicture(n.slice(0, -5)); if (rec) list.push(rec); }
+    for (const rec of [...list]) {
+      if (names.has(rec.id + '.json')) continue;
+      // deleted on another device, or hung here while the server was away
+      if (there.gone.get(rec.id + '.json') > (rec.at || 0)) { list.splice(list.indexOf(rec), 1); await run('readwrite', (s) => s.delete(rec.id)); } else send(rec);
+    }
   }
   return list.sort((a, b) => (b.at || 0) - (a.at || 0));
 };
@@ -59,7 +63,7 @@ async function decode(blob) {
 export async function addPicture(blob, { title = '', bookId = null } = {}) {
   const id = 'p' + await hash(blob);
   const had = await picture(id).catch(() => null);
-  if (had) { const again = { ...had, at: Date.now() }; await run('readwrite', (s) => s.put(again)); return again; }
+  if (had) { const again = { ...had, at: Date.now() }; await run('readwrite', (s) => s.put(again)); if (remote) send(again); return again; }
   const src = await decode(blob);
   const sw = src.naturalWidth || src.width || 800, sh = src.naturalHeight || src.height || 1000;
   const k = Math.min(1, MAX_SIDE / Math.max(sw, sh)), w = Math.max(1, Math.round(sw * k)), h = Math.max(1, Math.round(sh * k));

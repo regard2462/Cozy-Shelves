@@ -25,6 +25,7 @@ const VENDOR_COPIES = {
   'onnxruntime-web': 'WebAssembly runtime', 'onnxruntime-web-webgpu': 'WebAssembly runtime (WebGPU build)',
   '@diffusionstudio/piper-wasm': 'piper-phonemize with eSpeak NG as WebAssembly and the German eSpeak NG data (GPL-3.0-or-later)',
 };
+for (const f of require('../app/src/ui/reader/more-fonts.json')) VENDOR_COPIES['@fontsource/' + f.pkg] ||= 'font files';
 /** Code that is not on npm, or is contained in another package's files. */
 const OTHER = [
   { name: 'foliate-js', version: 'vendor-src', license: 'MIT', source: 'https://github.com/johnfactotum/foliate-js', where: 'vendor-src/foliate-js', file: 'vendor-src/foliate-js/LICENSE' },

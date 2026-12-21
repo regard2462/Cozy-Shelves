@@ -6,7 +6,13 @@ import { bus } from './bus.js';
 const dicts = { de, en };
 let lang = 'de';
 
-export function setLanguage(l) { lang = dicts[l] ? l : 'de'; document.documentElement.lang = lang; bus.emit('i18n:change', lang); }
+/** Called with every change of the settings; the panels hear of it only when the language is another one (a running
+ *  game or an article being read was drawn anew by a volume slider before). */
+export function setLanguage(l) {
+  const was = lang;
+  lang = dicts[l] ? l : 'de'; document.documentElement.lang = lang;
+  if (lang !== was) bus.emit('i18n:change', lang);
+}
 export function getLanguage() { return lang; }
 // One pass with a function replacer: a string replacement reads "$&", "$'" and "$$" as patterns, so a book title with
 // a dollar sign in it came out garbled ("Rock $& Roll" repeated the placeholder and the rest of the sentence), and a

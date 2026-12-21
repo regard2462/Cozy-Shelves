@@ -176,6 +176,8 @@ export async function mount(container, ctx, params = {}) {
           if (token !== st.loadToken) return;
           const items = (res?.items || []).map((i) => ({ ...i, feedId: f.id, feedTitle: res.feed?.title || f.title, feedLang: res.feed?.lang || f.lang, read: read.has(i.id) || !!i.read }));
           st.items = mergeItems(st.items, items);
+          // the article being read has moved in the list
+          if (st.view === 'article') { const at = st.items.findIndex((i) => i.id === st.articleItem?.id); if (at >= 0 && at !== st.index) { st.index = at; } paintPosition(); }
           const local = st.feeds.find((x) => x.id === f.id); if (local) { local.unread = items.filter((i) => !i.read).length; if (local.health?.status !== 'ok') local.health = { ...(local.health || {}), status: 'ok' }; }
         } catch (e) {
           failed++;
@@ -209,6 +211,7 @@ export async function mount(container, ctx, params = {}) {
     main.className = 'news-main';
     progress.style.width = '0';
     if (st.error && !st.items.length) { main.appendChild(h('div.news-state', h('div.news-state-icon', '☕'), h('p', st.error), h('button.btn', { onclick: () => loadItems(true) }, tr({ de: 'Erneut versuchen', en: 'Try again' })))); return; }
+    if (!st.items.length && !st.loading) { main.appendChild(h('div.news-state', h('div.news-state-icon', '☕'), h('p', tr({ de: 'Hier steht gerade kein Artikel.', en: 'There is no article here at the moment.' })), h('button.btn', { onclick: () => loadItems(true) }, tr({ de: 'Neu laden', en: 'Reload' })))); return; }
     if (!st.items.length) { main.appendChild(h('div.news-state', h('div.news-spinner'), h('p.muted', tr({ de: 'Die Druckerpresse läuft …', en: 'The presses are running …' })))); return; }
     const items = st.items;
     const showSource = !st.feedId;
@@ -263,6 +266,14 @@ export async function mount(container, ctx, params = {}) {
   }
   const articleFromItem = (it) => ({ title: it.title, byline: it.author, content: it.content || `<p>${escapeHtml(it.summary || '')}</p>`, textContent: it.summary || '', excerpt: it.summary, image: it.image, siteName: it.feedTitle, lang: it.feedLang, published: it.date, url: it.link, readingMinutes: null, partial: !it.hasFullText });
 
+  /** "3 / 40" and the arrows beside it, while more articles arrive. */
+  function paintPosition() {
+    const pos = main.querySelector('.news-art-pos');
+    if (!pos) return;
+    pos.textContent = `${st.index + 1} / ${st.items.length}`;
+    const [prev, next] = main.querySelectorAll('.news-art-toolbar .btn.icon');
+    prev.disabled = st.index <= 0; next.disabled = st.index >= st.items.length - 1;
+  }
   function renderArticle() {
     clear(main);
     main.className = 'news-main article';
@@ -420,8 +431,8 @@ export async function mount(container, ctx, params = {}) {
     else if (p.type === 'feed') { const f = st.feeds.find((x) => x.id === p.feedId); if (f) { f.unread = p.unread; f.itemCount = p.itemCount; } renderSide(); }
     else if (p.type === 'list') { loadList().then(() => { renderSide(); renderMasthead(); }); }
   }) || null;
-  // every change of the settings passes here (main.js sets the language again): the papers follow the language and
-  // the switch, the texts the language
+  // the papers follow the language and the switch in the settings, the texts the language
+  const offOthers = api.settings.onChange?.(() => applyLanguageFilter());
   offLang = bus.on('i18n:change', () => { if (applyLanguageFilter()) return; renderMasthead(); renderSide(); if (st.view === 'list') renderList(); else renderArticle(); });
 
   // ---- boot --------------------------------------------------------------------------------------------
@@ -443,7 +454,7 @@ export async function mount(container, ctx, params = {}) {
   }
 
   return {
-    unmount() { offUpdate?.(); offLang?.(); aloud.dispose(); navBtns.dispose?.(); clearTimeout(healthTimer); ++st.loadToken; ++st.artToken; },
+    unmount() { offUpdate?.(); offLang?.(); offOthers?.(); aloud.dispose(); navBtns.dispose?.(); clearTimeout(healthTimer); ++st.loadToken; ++st.artToken; },
     /** the mouse's side buttons (panels.js) */
     onNav(dir) { hist.go(dir); return true; },
     onKey(e) {

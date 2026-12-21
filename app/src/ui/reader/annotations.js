@@ -138,8 +138,8 @@ export function createAnnotations(R) {
     if (layer.childElementCount) schedule();
   }
   function destroy() {
+    try { flushPendingNote(); } catch (e) { console.warn('[annotations] note', e?.message || e); }   // typed a moment before the reader closed
     destroyed = true;
-    clearTimeout(noteTimer); noteTimer = null;
     for (const w of watchers) w.cancel();
     watchers.clear();
   }

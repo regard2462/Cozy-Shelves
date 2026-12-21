@@ -121,7 +121,7 @@ export async function mount(container, ctx, params = {}) {
     const q = input.value.trim();
     memory.q = input.value; memory.dept = deptSel.value; memory.lang = langSel.value;
     const mine = ++seq;
-    if (!q) { memory.result = null; memory.extra.clear(); paint(); return; }
+    if (!q) { panel.classList.remove('busy'); memory.result = null; memory.extra.clear(); paint(); return; }
     panel.classList.add('busy');
     let r;
     try { r = await api.invoke('fulltext:search', { q, department: memory.dept || null, language: memory.lang || null, offset, limit: BOOKS_PAGE, hits: HITS_SHOWN }); }

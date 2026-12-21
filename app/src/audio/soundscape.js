@@ -258,11 +258,14 @@ export class Soundscape {
 
     // ---- wind and the leaves
     if (!this.foliageAt || Math.hypot(L.x - this.foliageAt[0], L.z - this.foliageAt[1]) > 2) { this.foliage = this.#foliageAt(L.x, L.z); this.foliageAt = [L.x, L.z]; }
-    const wind = W.wind;
-    lv.wind = wind; lv.foliage = this.foliage;
+    // snow on the ground and on the branches: no leaves rustle, and a breeze is not heard (it was a hiss without a cause);
+    // only a strong wind still blows, softer
+    const snowy = NATURE.uSnow.value > 0.35 || W.snowing;
+    const wind = snowy ? 0.6 * smooth(0.55, 1, W.wind) : W.wind, foliage = snowy ? 0 : this.foliage;
+    lv.wind = wind; lv.foliage = foliage;
     // (indoors behind closed glass the leaves are not heard and a breeze not either: only a strong wind)
     const windOn = wind > 0.08 && (!listen.inside || listen.door > 0.05 || wind > 0.55);
-    this.#layer('wind', () => new WindSound(ctx, this.out), sw.wind && windOn, (layer) => layer.set({ wind, outdoor: listen.outdoor, lp: listen.lp, foliage: this.foliage, inside: listen.inside ? 1 : 0, glass: listen.glass, glassPan: listen.glassPan }, t), null, !sw.wind);
+    this.#layer('wind', () => new WindSound(ctx, this.out), sw.wind && windOn, (layer) => layer.set({ wind, outdoor: listen.outdoor, lp: listen.lp, foliage, inside: listen.inside ? 1 : 0, glass: listen.glass, glassPan: listen.glassPan }, t), null, !sw.wind);
 
     // ---- the fireplace: positional, only while it burns
     const fire = this.world.fire;

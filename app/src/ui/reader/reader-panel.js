@@ -797,6 +797,7 @@ export async function mount(container, ctx, params = {}) {
         doc = { ...doc, url: target, title: doc.title || name };
         if (doc.html) doc.html = await localizeResources(doc.html, target, api);
       } else doc = await fetchReadable(api, target);
+      if (R.closed) return false;
       const src = doc.html != null ? { html: doc.html } : { text: doc.text || '' };
       const docUrl = doc.url || target;
       const fbook = makeTextBook(src, { title: doc.title, author: doc.author, language: doc.language || '', format: 'html', baseHref: docUrl });
@@ -814,6 +815,7 @@ export async function mount(container, ctx, params = {}) {
       showNotice(T('Gelesen aus {h}. Die Rücktaste führt zurück.', 'Read from: {h} – Backspace goes back', { h: hostOf(docUrl) }), 3200);
       return true;
     } catch (e) {
+      if (R.closed) return false;   // the book was put away while the page was loading
       console.warn('[reader] in-app navigation failed', target, e);
       if (await openBrowserPanel(target, ctx)) return false;  // an in-app browser panel, if one exists
       showLinkError(target, e);

@@ -40,6 +40,9 @@ async function dataUrlToBlob(dataUrl) {
   return new Blob([bytes], { type });
 }
 
+/** The self-hosted server did not answer (it is no fault of the book). */
+class ServerAway extends Error {}
+
 export class WebLibrary {
   /**
    * @param settings  the WebStore of the settings (folders: [{ id, path, mode, kind }])
@@ -100,16 +103,34 @@ export class WebLibrary {
   async loadCoverUrls() {
     const pairs = await idb.entries('covers');
     for (const [k, blob] of pairs) if (!String(k).endsWith('.book') && blob) this.setCoverUrl(k, blob);
-    // covers the server did not get, because it was away when they were made
-    const late = pairs.filter(([k, blob]) => blob && isServerFolder(this.books[k]?.folderId));
-    if (late.length) (async () => { for (const [k, blob] of late) { if (!(await remote.put('covers', k, blob))) return; this.dropCoverUrl(k); await idb.del('covers', k); this.notifyBook(k); } })();
+    this.sendLate();
+  }
+  /** Covers and text samples the server did not get, because it was away when they were made. */
+  async sendLate() {
+    if (this._sending) return;
+    this._sending = true;
+    try {
+      for (const store of ['covers', 'text']) for (const k of await idb.keys(store)) {
+        if (!isServerFolder(this.books[k]?.folderId)) continue;
+        const body = await idb.get(store, k);
+        if (!body) continue;
+        if (!(await remote.put(store, k, body))) return;
+        await idb.del(store, k);
+        if (store === 'covers') { this.dropCoverUrl(k); this.notifyBook(k); }
+      }
+    } finally { this._sending = false; }
+  }
+  /** The server answers again (sync.js): what waited for it goes on. */
+  serverBack() {
+    this.sendLate();
+    if ([...this.sources.values()].some((s) => s.kind === 'server' && !s.available)) this.scanAll(); else this.resumeIndex();
   }
   dropCoverUrl(id) { const u = this.coverUrls.get(id); if (u) { this.coverUrls.delete(id); setTimeout(() => URL.revokeObjectURL(u), 30000); } }
   // ---- the files that belong to a book: its cover and its text sample. Those of the server's books live on the server,
   // so that the next device finds them there and need not open every book again.
-  async textOf(b) { if (!isServerFolder(b.folderId)) return idb.get('text', b.id); return (await (await remote.get('text', b.id))?.text()) || ''; }
+  async textOf(b) { const here = await idb.get('text', b.id); if (here || !isServerFolder(b.folderId)) return here; return (await (await remote.get('text', b.id))?.text()) || ''; }
   saveText(b, sample) {
-    if (isServerFolder(b.folderId)) { if (sample) remote.put('text', b.id, sample); } else if (sample) idb.put('text', b.id, sample); else idb.del('text', b.id);
+    if (isServerFolder(b.folderId)) { if (sample) remote.put('text', b.id, sample).then((ok) => { if (!ok) idb.put('text', b.id, sample); }); } else if (sample) idb.put('text', b.id, sample); else idb.del('text', b.id);
   }
   setCoverUrl(id, blob) {
     const old = this.coverUrls.get(id);
@@ -364,24 +385,27 @@ export class WebLibrary {
   }
 
   // ---------------------------------------------------------------- index --
-  async fileOf(id) {
+  async fileOf(id, strict = false) {
     const b = this.books[id];
     if (!b) return null;
     const src = this.sources.get(b.folderId);
-    if (!src || !src.available) return null;
+    // (a server that was away at the last scan may be back)
+    if (!src || (!src.available && src.kind !== 'server')) return null;
     const entries = this._entries?.get(src.id) || (await this.cacheEntries(src));
+    if (!entries) { if (strict && src.kind === 'server') throw new ServerAway(); return null; }
     const e = entries.get(b.relPath);
     if (!e) return null;
-    try { return await e.file(); } catch { return null; }
+    try { return await e.file(); } catch (err) { if (strict && src.kind === 'server' && !/HTTP 4(0[0-9]|1[0-9])/.test(err?.message || '')) throw new ServerAway(); return null; }
   }
   async cacheEntries(src) {
-    const list = (await listBooks(src)) || [];
+    const list = await listBooks(src);
+    if (!list) return null;   // not reachable: asked again the next time
     const map = new Map(list.map((e) => [e.relPath, e]));
     (this._entries ||= new Map()).set(src.id, map);
     return map;
   }
   pumpIndex() {
-    if (this.indexing) return;
+    if (this.indexing || this._pause) return;
     let id, b;
     for (;;) {
       id = this.queue.shift();
@@ -403,10 +427,18 @@ export class WebLibrary {
     this.emit('library:scan', this.scanState);
     this.indexOne(b).catch((e) => console.warn('[web-library] index', e));
   }
+  resumeIndex() { if (!this._pause) return; clearTimeout(this._pause); this._pause = null; this.pumpIndex(); }
   async indexOne(b) {
     const id = b.id;
     let result;
-    const file = await this.fileOf(id);
+    let file;
+    try { file = await this.fileOf(id, true); } catch (e) {
+      if (!(e instanceof ServerAway)) throw e;
+      // the server is away: that says nothing about the book. The rest waits, too
+      this.queue.unshift(id); this.indexing = null;
+      this._pause = setTimeout(() => this.resumeIndex(), 30000);
+      return;
+    }
     if (!file) result = { error: 'file not available', metadata: {} };
     else {
       const job = { id, name: baseName(b.path), format: b.format, size: b.size, file };

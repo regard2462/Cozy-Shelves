@@ -107,6 +107,8 @@ export class WebStore {
     clearTimeout(this.timer);
     this.timer = setTimeout(() => this.flush(), WebStore.DEBOUNCE_MS);
   }
+  /** Settles when everything that is in the document at this moment has been written: true, or false when it could not be. */
+  settled() { return this.timer ? new Promise((r) => { (this.waiting ||= []).push(r); }) : this.writing; }
   /** Writes now; the returned promise settles when IndexedDB has it (tests wait for it before a reload). */
   flush() {
     clearTimeout(this.timer);
@@ -117,6 +119,8 @@ export class WebStore {
     const snapshot = structuredClone(this.data);
     this.cost = performance.now() - t;
     this.writing = this.writing.then(() => idb.put('kv', this.name, snapshot));
+    for (const r of this.waiting || []) this.writing.then(r);
+    this.waiting = null;
     return this.writing;
   }
 }

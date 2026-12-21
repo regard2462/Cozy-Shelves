@@ -262,6 +262,7 @@
 .rd-bi-fact { font-size: 12.5px; font-weight: 500; padding: 3px 10px; border-radius: 999px; background: rgba(var(--tint-rgb), .05); color: var(--text-2); }
 .rd-bi-desc { font-size: 14.5px; line-height: 1.55; color: var(--text-2); display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
 .rd-bi-desc.expanded { -webkit-line-clamp: unset; }
+.rd-bi-more-of { display: flex; flex-wrap: wrap; gap: 4px 18px; }
 .rd-bi-more { font-size: 13px; color: var(--accent-ink); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
 .rd-bi-progress { display: flex; align-items: center; gap: 10px; font-size: 13.5px; color: var(--text-2); }
 .rd-bi-progress .progress-bar { flex: 1; }
@@ -344,6 +345,14 @@ button.rd-toggle-row:focus-visible { outline: 2px solid var(--rd-accent); outlin
 .rd-toggle-label { flex: 1; min-width: 0; }
 .rd-fonts { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; width: 100%; }
 .rd-font { padding: 7px 10px; border-radius: 10px; border: 1px solid var(--rd-line-2); background: transparent; color: var(--rd-chrome-fg); cursor: pointer; font-size: 16.5px; line-height: 1.15; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: background .15s, border-color .15s, color .15s; }
+.rd-font-box { width: 100%; }
+.rd-more-btn { display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; margin-top: 6px; padding: 6px; border: 0; border-radius: 10px; background: transparent; color: var(--rd-accent-ink); font: inherit; font-size: 13.5px; cursor: pointer; }
+.rd-more-btn:hover { background: var(--rd-hover); }
+.rd-more-btn:focus-visible { outline: 2px solid var(--rd-accent); outline-offset: 2px; }
+.rd-more-arrow { transition: transform .15s; }
+.rd-more-btn[aria-expanded="true"] .rd-more-arrow { transform: rotate(180deg) translateY(-3px); }
+.rd-more-fonts { max-height: 300px; overflow-y: auto; overscroll-behavior: contain; margin-top: 4px; padding: 2px 6px 6px 0; scrollbar-gutter: stable; }
+.rd-more-title { margin: 8px 0 5px; font-size: 12px; color: var(--rd-chrome-fg); opacity: .7; }
 .rd-font:hover { background: var(--rd-hover); }
 .rd-font.active { background: var(--rd-accent-soft); border-color: var(--rd-accent); color: var(--rd-accent-ink); }
 .rd-font:focus-visible, .rd-step:focus-visible, .rd-settings .range:focus-visible { outline: 2px solid var(--rd-accent); outline-offset: 2px; }

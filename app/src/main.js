@@ -1,4 +1,5 @@
 // Cozy Shelves – application bootstrap: settings, world, HUD, panels and the glue between them.
+import { merge3 } from './web/sync-merge.js';
 import { api } from './core/api.js';
 import { bus } from './core/bus.js';
 import { i18n, t, tr } from './core/i18n.js';
@@ -459,13 +460,17 @@ function initPosters() {
   posterBar = new PosterBar($('#hud'), ctx, world);
   // the wall shows a change at once, the settings are written when the slider rests; until they have answered, what
   // they send (an older list) changes nothing on the walls
+  let from = null;
   world.posters.onChange = (list) => {
+    if (!world.posters.saving) from = state.settings.posters || [];
     world.posters.saving = true; clearTimeout(posterTimer);
     posterTimer = setTimeout(async () => {
       posterTimer = null;
-      state.settings.posters = list;
-      try { await api.settings.set({ posters: list }); } catch (e) { console.warn('[posters]', e?.message || e); }
-      if (!posterTimer) world.posters.saving = false;
+      // another device may have hung something in these moments (web/sync.js): both stay
+      const next = merge3(from, list, state.settings.posters || [], { prefer: 'mine' });
+      state.settings.posters = from = next;
+      try { await api.settings.set({ posters: next }); } catch (e) { console.warn('[posters]', e?.message || e); }
+      if (!posterTimer) { world.posters.saving = false; if (next !== list) world.posters.apply(next); }
     }, 350);
   };
 }
@@ -510,7 +515,8 @@ async function openReader(id, extra = {}) {
   const book = world.booksById?.[id] || state.library.books.find((b) => b.id === id);
   if (!book) return;
   if (!state.basket.includes(id) && !extra.noBorrow) { world.actions.takeBook(id, { silent: true }); }
-  await api.library.borrow(id, true).catch(() => {});
+  // (a full basket takes no book: it is read without being borrowed)
+  if (extra.noBorrow || state.basket.includes(id)) await api.library.borrow(id, true).catch(() => {});
   openPanel('reader', { id, ...extra }, ctx);
 }
 
@@ -711,12 +717,13 @@ function onSettingsChanged(s) {
   if (s.graphics?.quality === 'auto' && !s.graphics.auto && world) { bus.emit('graphics:measure'); }
   applyTheme(themeOf(s));
   i18n.setLanguage(s.language || 'de');
+  hud?.refresh();
   world.applySettings(effectiveSettings(s));
   plainGraphics(s);
   followStyle(s);
   audio.setVolumes?.({ music: s.audio?.music, ambient: s.audio?.ambient, sfx: s.audio?.sfx });
   if (s.paintings?.mode !== lastPaintingsMode) { lastPaintingsMode = s.paintings?.mode; loadPaintings(s, api).then((list) => world.actions.setPaintings(list, s.paintings?.mode || 'impressionist')); }
-  hud.refresh();
+  hud?.refresh();
 }
 let lastPaintingsMode = null;
 
