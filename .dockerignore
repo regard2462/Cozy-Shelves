@@ -1,0 +1,14 @@
+.git
+node_modules
+dist
+app/dist
+app/vendor
+android
+docs
+tts-server
+shots
+test-output
+cozy-data
+*.zip
+.env
+.claude

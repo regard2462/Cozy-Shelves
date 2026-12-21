@@ -404,22 +404,15 @@ class Library {
    * @returns the number of books found
    */
   async scanCalibre(folderEntry, root, seen) {
-        const data = await Cal.readCalibreRetry(root, { readable: BOOK_EXT, convertible: this.converter.extensions() });
-    // a column that is gone in calibre (or not there in the OPF files): the default until it is back
-    const wanted = folderEntry.calibreBy;
-    const by = Cal.isGroup(wanted) && (wanted[0] !== '#' || data.columns.some((c) => c.key === wanted)) ? wanted : Cal.GROUPS[0];
+    const data = await Cal.readCalibreRetry(root, { readable: BOOK_EXT, convertible: this.converter.extensions() });
+    const { by, places } = Cal.shelvesFor(data, folderEntry.calibreBy);
     const readCol = Cal.readColumn(data.columns, folderEntry.calibreRead);
     this.calibreLibs.push({ folder: folderEntry.path, root, by, books: data.books.length, source: data.source, columns: data.columns, read: readCol?.key || null });
-    // a series is a shelf of its own where at least two of its books stand in the same department
-    const deps = data.books.map((e) => Cal.departmentOf(e, by, data));
-    const seriesKey = (dep, e) => dep.name.toLowerCase() + '\u0000' + e.series.toLowerCase();
-    const inSeries = new Map();
-    data.books.forEach((e, i) => { if (e.series) { const k = seriesKey(deps[i], e); inSeries.set(k, (inSeries.get(k) || 0) + 1); } });
     let n = 0;
     const covers = [];   // copied after the loop, a few at a time
     for (let i = 0; i < data.books.length; i++) {
       await this._breather?.turn();
-      const e = data.books[i], dep = deps[i];
+      const e = data.books[i];
       const id = Cal.stableId(root, e.calibreId);
       seen.add(id);
       n++;
@@ -455,51 +448,17 @@ class Library {
       if (!sameMod) { const d = Cal.descriptionOf(e.comments).slice(0, 2000); b.calibre.hasDescription = !!d; if (d) b.description = d; }
       if (e.tags.length) b.subjects = e.tags.slice(0, 30);
       b.rating = e.rating > 0 ? Math.min(10, Math.round(e.rating)) : null;
-      if (readCol) this.applyCalibreRead(b, Cal.readState(e, readCol));
+      if (readCol) S.applyCalibreRead(b, Cal.readState(e, readCol));
       this.applyCalibreMeta(b);
       covers.push([b, e]);
-      if (b.departmentSource !== 'manual') {
-        // the branch of a tag tree is the shelf, else the series
-        const inOwn = by !== 'series' && !dep.shelf && e.series && inSeries.get(seriesKey(dep, e)) >= 2;
-        const shelf = dep.shelf || (inOwn ? e.series : null);
-        b.departmentId = Cal.departmentId(dep.name, dep.untagged);
-        b.department = dep.name; b.departmentEn = dep.nameEn; b.departmentKey = dep.key;
-        b.shelf = shelf; b.shelfKey = shelf;
-        // inside a series the volumes stand in their order, whatever order the shelves use otherwise (shelf-arrange.js)
-        if (e.series && (inOwn || by === 'series')) b.shelfKind = 'series'; else delete b.shelfKind;
-        b.departmentSource = 'calibre';
-      }
+      if (b.departmentSource !== 'manual') S.applyCalibrePlace(b, places[i]);
       if (!b.indexed && !this.queue.includes(id)) this.queue.push(id);
     }
     await pool(covers, 8, ([b, e]) => this.syncCalibreCover(b, e));
     return n;
   }
-  /**
-   * "Gelesen" from a column of calibre. Only a change counts: what the reader marks here stays, until calibre says
-   * something new. The first time a book that calibre calls unread is left as it is.
-   */
-  applyCalibreRead(b, { read, at }) {
-    const before = b.calibre.read;
-    b.calibre.read = read;
-    if (before === read || (before === undefined && !read)) return;
-    if (read && isFinished(b)) return;
-    setReadMark(b, read, at || Date.now());
-  }
   /** calibre's metadata into the record (again after every index run, which reads the file's own metadata first). */
-  applyCalibreMeta(b) {
-    const m = b.calibre?.meta;
-    if (!m) return;
-    const unknown = /^(unknown|unbekannt)$/i;
-    if (clean(m.title)) b.title = clean(m.title);
-    if (clean(m.author) && !unknown.test(clean(m.author))) b.author = clean(m.author);
-    const lang = normalizeLanguage(m.language);
-    if (lang) b.language = lang;
-    if (m.series) { b.series = clean(m.series, 200); b.seriesIndex = m.seriesIndex != null ? m.seriesIndex : null; }
-    if (clean(m.publisher)) b.publisher = clean(m.publisher);
-    if (m.year) b.year = m.year;
-    const isbn = S.normalizeIsbn(m.isbn);
-    if (isbn) b.isbn = isbn;
-  }
+  applyCalibreMeta(b) { S.applyCalibreMeta(b); }
   /**
    * cover.jpg is the book's own cover: it is copied into the covers folder when it is new or has changed, and the cover
    * search of the internet leaves the book alone (coverChoice). A cover picked from the internet by hand stays.

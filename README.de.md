@@ -1148,6 +1148,43 @@ die Bilder der Staffelei in der IndexedDB des Browsers. Deine Bücher bleiben au
   und stumm (`WEB_BOOKS=<Testbücherei>`, `WEB_INPUT=1` für den Weg von Firefox über den Dateidialog, `SHOT_DIR`,
   `WEB_PROFILE`).
 
+## Selbst gehostet
+
+`server/` macht aus der Browser-Version einen kleinen Heimserver: Dein Bücherordner liegt auf dem Server, und jedes
+Gerät, das die Seite öffnet, sieht dieselben Regale und denselben Lesestand.
+
+```sh
+docker compose up -d --build        # Bücher nach ./books, dann http://<Server>:8099 öffnen
+```
+
+Ohne Docker (ab Node 22.13): `npm ci --ignore-scripts && npm run build:web`, dann
+`COZY_BOOKS=/pfad/zu/buechern COZY_HOST=0.0.0.0 npm run serve`. Unter Windows die Variablen vorher mit `set` oder
+`$env:` setzen.
+
+* **Bücher** werden auf dem Server gelistet und von dort gelesen, im Browser musst du nichts auswählen. Sie werden nur
+  gelesen. Eine calibre-Bibliothek wird von selbst erkannt: Titel, Reihen, Schlagwörter, Sterne, Cover und „Gelesen“
+  kommen aus ihrer Datenbank.
+* **Ein Gedächtnis**: Lesestand, Lesezeichen, Notizen, Statistik, „Gelesen“, die Einordnung, das Aussehen des Hauses,
+  die Bilder an den Wänden und die Gemälde sind überall gleich, meist nach wenigen Sekunden. Ändern zwei Geräte dasselbe
+  Buch, wird beides zusammengeführt. Ohne Verbindung geht es weiter, die Änderungen werden nachgereicht. Grafik,
+  Lautstärken und Schriftgröße bleiben bei jedem Gerät.
+* **Große Bibliotheken**: Ein Buch wird einmal eingelesen, vom ersten Gerät, das es sieht. Die anderen bekommen
+  Metadaten und Cover vom Server. So öffnet ein Handy Tausende Bücher, ohne sie einzulesen.
+* **Ein Leser je Server**: Es gibt keine Benutzerkonten. Für zwei Leser startest du ihn zweimal mit zwei Datenordnern.
+
+| Variable | Bedeutung | Vorgabe |
+| --- | --- | --- |
+| `COZY_BOOKS` | Ordner, getrennt durch `;`: `/books`, `Name=/books`, `Name=/books?auto` (automatisch einsortiert), `?calibre=authors` (auch `tags`, `series`, `publisher`, `language`, `rating`, `letter`, `#spalte`), `?read=#spalte` | in Docker `/books` |
+| `COZY_PASSWORD`, `COZY_PASSWORD_FILE` | das Passwort der Seite; ohne kann jeder, der die Adresse erreicht, die Bücher lesen | keines |
+| `COZY_DATA` | wo das Gedächtnis liegt (diesen Ordner sichern) | in Docker `/data`, sonst `cozy-data` |
+| `COZY_HOST`, `COZY_PORT` | Adresse und Port | in Docker `0.0.0.0`, sonst `127.0.0.1`; `8099` |
+
+Für das Internet gehört er hinter einen Reverse Proxy mit HTTPS (Caddy, nginx, Traefik) und bekommt ein Passwort. Erst
+mit HTTPS kann der Browser die Seite als App installieren und ohne Verbindung öffnen. Der Proxy sollte
+`X-Forwarded-Proto` weitergeben, ein Pfad davor (`/buecher/`) geht, wenn der Proxy ihn entfernt. Verknüpfungen im
+Bücherordner werden nicht verfolgt. Word- und RTF-Dateien brauchen die Desktop-App. `npm run test:server` prüft den
+Server.
+
 ## Android-App
 
 Cozy Shelves gibt es auch als Android-App, gebaut auf der Browser-Version: `android/` enthält ein kleines Kotlin-Projekt,

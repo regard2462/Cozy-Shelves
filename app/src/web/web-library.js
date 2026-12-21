@@ -4,7 +4,7 @@
 // every book is read in the page itself (core/index-book.js: metadata, cover, text sample). Departments, shelves and
 // everything a file name says are the shared rules of electron/library/shelving.js, so the shelves look the same as
 // on the desktop. Events go out as on the desktop: 'library:update', 'library:book', 'library:scan'.
-import { FORMAT_OF, extName, baseName, assignFromFolder, setBookDepartment, publicBook, computeDepartments, moveBook, applyIndexMeta, needsClassify, searchBooks, colorFromString, titleFromFilename, authorFromFilename, localDay, classify, INHERIT_FIELDS, UPDATE_FIELDS, PENDING_SHELF } from '../../../electron/library/shelving.js';
+import { FORMAT_OF, extName, baseName, assignFromFolder, setBookDepartment, publicBook, computeDepartments, moveBook, applyIndexMeta, needsClassify, applyCalibreMeta, applyCalibrePlace, applyCalibreRead, searchBooks, colorFromString, titleFromFilename, authorFromFilename, localDay, classify, INHERIT_FIELDS, UPDATE_FIELDS, PENDING_SHELF } from '../../../electron/library/shelving.js';
 import { DEFAULT_DEPARTMENT } from '../../../electron/library/taxonomy.js';
 import { normalizeLanguage } from '../../../electron/library/language.js';
 import { isFinished, noteProgress, setReadMark, migrateFinished, streakOf, booksReadIn, readingGoal } from '../../../electron/library/reading-log.js';
@@ -12,7 +12,9 @@ import { IdQueue, Notifier, Breather, IndexBy } from '../../../electron/library/
 import { findDuplicates } from '../../../electron/library/duplicates.js';
 import { weakKind, COVER_CHECK } from '../../../electron/library/cover-match.js';
 import { idb, WebStore } from './idb.js';
-import { listBooks, sourceFromHandle, sourceFromFiles, sourceFromBridge, permissionOf, requestPermission, saveHandle, loadHandle, dropHandle, pickDirectory, pickWithInput, canPickDirectory, canPickBridge, pickBridgeFolder, bridge } from './web-files.js';
+import { listBooks, sourceFromHandle, sourceFromFiles, sourceFromBridge, sourceFromServer, permissionOf, requestPermission, saveHandle, loadHandle, dropHandle, pickDirectory, pickWithInput, canPickDirectory, canPickBridge, pickBridgeFolder, bridge } from './web-files.js';
+import { bookAddress, blobAddress, callJson } from './server.js';
+import { remote, isServerFolder } from './sync.js';
 import { indexBook } from '../core/index-book.js';
 
 // DOCX and RTF need the main process (mammoth, the RTF reader): the browser version leaves them on the disk
@@ -42,8 +44,10 @@ export class WebLibrary {
   /**
    * @param settings  the WebStore of the settings (folders: [{ id, path, mode, kind }])
    * @param emit      (channel, payload) → the listeners of api.library.on*
+   * @param before    async (library) → runs once the records are read, before the folders are (the self-hosted server's memory)
    */
-  constructor({ settings, emit }) {
+  constructor({ settings, emit, before = null }) {
+    this.before = before;
     this.settings = settings;
     this.emit = emit;
     this.db = new WebStore('library', { books: {}, history: [], schema: 1 });
@@ -64,6 +68,7 @@ export class WebLibrary {
   async init() {
     await this.db.load(); await this.stats.load();
     this.books = this.db.get('books');
+    await this.before?.(this);
     let changed = false;
     for (const b of Object.values(this.books)) {
       const lang = normalizeLanguage(b.language);
@@ -82,6 +87,7 @@ export class WebLibrary {
         if (h) { src.permission = await permissionOf(h); src.available = src.permission === 'granted'; }
         this.sources.set(f.id, src);
       } else if (f.kind === 'bridge') this.sources.set(f.id, sourceFromBridge({ id: f.id, key: f.key, name: f.path, mode: f.mode || 'structured' }));
+      else if (f.kind === 'server') this.sources.set(f.id, sourceFromServer({ key: f.key, name: f.path, mode: f.mode }));
       else this.sources.set(f.id, { id: f.id, name: f.path, mode: f.mode || 'structured', kind: 'files', files: null, available: false });
     }
     await this.loadCoverUrls();
@@ -94,6 +100,16 @@ export class WebLibrary {
   async loadCoverUrls() {
     const pairs = await idb.entries('covers');
     for (const [k, blob] of pairs) if (!String(k).endsWith('.book') && blob) this.setCoverUrl(k, blob);
+    // covers the server did not get, because it was away when they were made
+    const late = pairs.filter(([k, blob]) => blob && isServerFolder(this.books[k]?.folderId));
+    if (late.length) (async () => { for (const [k, blob] of late) { if (!(await remote.put('covers', k, blob))) return; this.dropCoverUrl(k); await idb.del('covers', k); this.notifyBook(k); } })();
+  }
+  dropCoverUrl(id) { const u = this.coverUrls.get(id); if (u) { this.coverUrls.delete(id); setTimeout(() => URL.revokeObjectURL(u), 30000); } }
+  // ---- the files that belong to a book: its cover and its text sample. Those of the server's books live on the server,
+  // so that the next device finds them there and need not open every book again.
+  async textOf(b) { if (!isServerFolder(b.folderId)) return idb.get('text', b.id); return (await (await remote.get('text', b.id))?.text()) || ''; }
+  saveText(b, sample) {
+    if (isServerFolder(b.folderId)) { if (sample) remote.put('text', b.id, sample); } else if (sample) idb.put('text', b.id, sample); else idb.del('text', b.id);
   }
   setCoverUrl(id, blob) {
     const old = this.coverUrls.get(id);
@@ -111,7 +127,7 @@ export class WebLibrary {
     const out = [];
     for (const s of this.sources.values()) {
       if (s.available) continue;
-      out.push({ id: s.id, name: s.name, kind: s.kind, reason: s.kind === 'handle' && s.handle ? 'permission' : s.kind === 'bridge' ? 'lost' : 'repick' });
+      out.push({ id: s.id, name: s.name, kind: s.kind, reason: s.kind === 'handle' && s.handle ? 'permission' : s.kind === 'bridge' ? 'lost' : s.kind === 'server' ? 'server' : 'repick' });
     }
     return out;
   }
@@ -158,6 +174,7 @@ export class WebLibrary {
     const s = this.sources.get(id);
     if (!s) return false;
     this._entries?.delete(id);
+    if (s.kind === 'server') { await this.scanAll(); return s.available; }
     if (s.kind === 'handle' && s.handle) {
       if (!(await requestPermission(s.handle))) return false;
       s.available = true; s.permission = 'granted';
@@ -263,7 +280,8 @@ export class WebLibrary {
       const ext = extName(e.name);
       const format = FORMAT_OF(ext);
       if (WEB_SKIP_FORMATS.has(format)) continue;
-      const id = idFor(src.name, e.relPath);
+      // a book of a calibre library is known by calibre's number: another title or format there keeps the reading state
+      const cal = e.cal, id = idFor(src.name, cal ? `${cal.lib}|calibre:${cal.id}` : e.relPath);
       seen.add(id);
       found++;
       let b = this.books[id];
@@ -281,12 +299,31 @@ export class WebLibrary {
         if (changed) { b.size = e.size; b.mtime = e.mtime; b.indexed = false; b.indexAttempts = 0; }
       }
       if (!b.born) b.born = Math.round(Math.min(Date.now(), e.mtime || Date.now()));
-      assignFromFolder(b, { mode: src.mode || 'structured' }, (x) => this.autoClassify(x));
+      if (cal) this.applyCalibre(b, cal, src); else assignFromFolder(b, { mode: src.mode || 'structured' }, (x) => this.autoClassify(x));
       if (!b.indexed && !this.queue.includes(id)) this.queue.push(id);
     }
     // sanity brake: a folder that used to hold books and now yields none is treated as unavailable
     if (found === 0 && Object.values(this.books).some((b) => b.folderId === src.id && !b.missing)) return false;
     return true;
+  }
+  /** What a calibre library on the server says about a book (server/books.js), as Library.scanCalibre on the desktop. */
+  applyCalibre(b, cal, src) {
+    b.folderMode = 'calibre'; b.calibreId = cal.id; b.altFormats = cal.alternates;
+    if (cal.added) b.born = cal.added;
+    b.calibre = { id: cal.id, lib: cal.lib, uuid: cal.uuid, read: b.calibre?.read, cover: cal.cover, coverKey: cal.coverKey, meta: cal.meta, description: cal.description, tags: cal.tags };
+    b.rating = cal.rating > 0 ? Math.min(10, Math.round(cal.rating)) : null;
+    if (cal.read) applyCalibreRead(b, cal.read);
+    this.calibreOver(b);
+    if (cal.cover) { b.hasCover = true; b.coverGenerated = false; b.coverWeak = null; b.coverSource = 'calibre'; b.serverCover = [src.key, cal.cover, cal.coverKey]; }
+    else delete b.serverCover;
+    if (b.departmentSource !== 'manual') applyCalibrePlace(b, cal);
+  }
+  /** calibre knows better than the file (again after the file was read). */
+  calibreOver(b) {
+    if (!b.calibre) return;
+    applyCalibreMeta(b);
+    if (b.calibre.description) b.description = b.calibre.description;
+    if (b.calibre.tags?.length) b.subjects = b.calibre.tags;
   }
   /** A book that moved inside the folder (same name and size, its old record gone): its reading state comes along.
    *  Only a record that is really gone counts: one already marked missing, or one of this very folder whose file the
@@ -305,14 +342,14 @@ export class WebLibrary {
       for (const k of INHERIT_FIELDS) if (o[k] !== undefined) b[k] = o[k];
       const oldUrl = this.coverUrls.get(o.id);
       if (oldUrl) { try { URL.revokeObjectURL(oldUrl); } catch {} this.coverUrls.delete(o.id); }
-      if (o.hasCover) {
+      if (o.hasCover && !o.serverCover) {
         b.hasCover = true;
-        idb.get('covers', o.id).then(async (blob) => {
-          if (blob) { await idb.put('covers', b.id, blob); this.setCoverUrl(b.id, blob); this.notifyBook(b.id); }
+        idb.get('covers', o.id).then((blob) => blob || (isServerFolder(o.folderId) ? remote.get('covers', o.id) : null)).then(async (blob) => {
+          if (blob) { if (!isServerFolder(b.folderId) || !(await remote.put('covers', b.id, blob))) { await idb.put('covers', b.id, blob); this.setCoverUrl(b.id, blob); } this.notifyBook(b.id); }
           await idb.del('covers', o.id);
         });
       }
-      idb.get('text', o.id).then(async (t) => { if (t) await idb.put('text', b.id, t); await idb.del('text', o.id); });
+      this.textOf(o).then((t) => { if (t) this.saveText(b, t); return idb.del('text', o.id); });
       delete this.books[o.id];
       break;
     }
@@ -388,12 +425,13 @@ export class WebLibrary {
       b.indexError = String(result.error);
       b.indexed = !/timeout|file not available/i.test(b.indexError) || b.indexAttempts >= MAX_INDEX_ATTEMPTS;
       if (!b.indexed && !this.queue.includes(id)) this.queue.push(id);
-      if (result.cover && !b.hasCover) await this.storeCover(b, result, true);
+      if (result.cover && !b.hasCover && !b.serverCover) await this.storeCover(b, result, true);
     } else {
       b.indexError = null; b.indexAttempts = 0;
       const sample = applyIndexMeta(b, result);
-      if (sample) idb.put('text', id, sample); else idb.del('text', id);
-      if (result.cover) await this.storeCover(b, result, !!result.coverGenerated);
+      this.calibreOver(b);
+      this.saveText(b, sample);
+      if (result.cover && !b.serverCover) await this.storeCover(b, result, !!result.coverGenerated);
       b.coverColor = result.coverColor || b.coverColor || colorFromString(b.title);
       b.indexed = true;
       if (needsClassify(b)) this.autoClassify(b, sample);
@@ -406,8 +444,8 @@ export class WebLibrary {
   async storeCover(b, result, generated) {
     try {
       const blob = await dataUrlToBlob(result.cover);
-      await idb.put('covers', b.id, blob);
-      this.setCoverUrl(b.id, blob);
+      if (isServerFolder(b.folderId) && await remote.put('covers', b.id, blob)) this.dropCoverUrl(b.id);
+      else { await idb.put('covers', b.id, blob); this.setCoverUrl(b.id, blob); }
       b.hasCover = true;
       b.coverGenerated = generated;
       b.coverSource = 'book';
@@ -433,11 +471,16 @@ export class WebLibrary {
       b.classifyConfidence = res.confidence;
     };
     if (textSample !== undefined) run(textSample);
-    else idb.get('text', b.id).then((t) => { run(t || ''); this.db.save(); this.notify(); });
+    else this.textOf(b).then((t) => { run(t || ''); this.db.save(); this.notify(); });
   }
 
   // ---------------------------------------------------------------- the files for the reader --
-  coverUrl(id) { return this.coverUrls.get(id) || ''; }
+  coverUrl(id) {
+    const here = this.coverUrls.get(id), b = this.books[id];
+    if (here || !b?.hasCover || !isServerFolder(b.folderId)) return here || '';
+    if (b.serverCover) return bookAddress(b.serverCover[0], b.serverCover[1]) + '?v=' + encodeURIComponent(b.serverCover[2]);
+    return blobAddress('covers', id, b.coverVersion || 0);
+  }
   /** A blob: URL of the book's file for foliate-js and pdf.js; the last few stay valid, older ones are revoked. */
   async bookUrl(id) {
     const file = await this.fileOf(id);
@@ -554,6 +597,10 @@ export class WebLibrary {
         out.push({ book: this.publicBook(b), excerpt: sample.slice(Math.max(0, idx - 80), idx + 120).replace(/\s+/g, ' ') });
         if (out.length >= limit) break;
       }
+    }
+    if (out.length < limit && [...this.sources.values()].some((s) => s.kind === 'server')) {
+      const more = await callJson('search-text?q=' + encodeURIComponent(q)).catch(() => []);
+      for (const m of more) { const b = this.books[m.id]; if (b && !b.missing && out.length < limit) out.push({ book: this.publicBook(b), excerpt: m.excerpt }); }
     }
     return out;
   }

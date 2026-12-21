@@ -37,3 +37,6 @@ desktop.ini
 .claude/settings.local.json
 .mcp.json
 .env
+
+# the memory of the self-hosted server when it runs without Docker
+cozy-data/

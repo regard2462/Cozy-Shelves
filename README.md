@@ -235,6 +235,40 @@ browser's IndexedDB. Your books never leave your computer; the page only reads t
 * **Check**: `node build/web-shot.js web-pwa-check` checks the service worker and an offline reload. `npm run test:web` serves `dist/web` and drives it in the installed Microsoft Edge, headless and muted
   (`WEB_BOOKS=<test library>`, `WEB_INPUT=1` for the Firefox way through the file dialog, `SHOT_DIR`, `WEB_PROFILE`).
 
+## Self-hosted
+
+`server/` turns the browser version into a small home server: your books folder lies on the server, and every device
+that opens the page sees the same shelves and the same memory.
+
+```sh
+docker compose up -d --build        # books in ./books, then open http://<server>:8099
+```
+
+Without Docker (Node 22.13 or newer): `npm ci --ignore-scripts && npm run build:web`, then
+`COZY_BOOKS=/path/to/books COZY_HOST=0.0.0.0 npm run serve`. On Windows set the variables with `set` or `$env:` first.
+
+* **Books** are listed and read from the server, nothing has to be picked in the browser. They are only ever read. A
+  calibre library is recognised by itself: titles, series, tags, stars, covers and "read" come from its database.
+* **One memory**: reading positions, bookmarks, notes, statistics, "read" marks, the order of departments, the look of
+  the house, the pictures on the walls and the paintings are the same everywhere, usually within seconds. Two devices
+  that change the same book are merged, without a connection the page goes on and hands its changes in later. Graphics,
+  volumes and the type size stay with each device.
+* **Large libraries**: a book is read in once, by the first device that sees it. The others get metadata and cover from
+  the server, so a phone opens a library of thousands of books without reading it in.
+* **One reader per server**: the memory has no user accounts. For two readers start it twice with two data folders.
+
+| Variable | Meaning | Default |
+| --- | --- | --- |
+| `COZY_BOOKS` | folders, separated by `;`: `/books`, `Name=/books`, `Name=/books?auto` (sorted automatically), `?calibre=authors` (also `tags`, `series`, `publisher`, `language`, `rating`, `letter`, `#column`), `?read=#column` | `/books` in Docker |
+| `COZY_PASSWORD`, `COZY_PASSWORD_FILE` | the password of the page; without one everybody who reaches the address can read the books | none |
+| `COZY_DATA` | where the memory is kept (back this folder up) | `/data` in Docker, else `cozy-data` |
+| `COZY_HOST`, `COZY_PORT` | address and port | `0.0.0.0` in Docker, else `127.0.0.1`; `8099` |
+
+For the internet put it behind a reverse proxy with HTTPS (Caddy, nginx, Traefik) and set a password. HTTPS is also what
+lets the browser install the page as an app and open it without a connection. The proxy should pass
+`X-Forwarded-Proto`; a path in front (`/library/`) works when the proxy strips it. Links inside the books folder are
+not followed. Word and RTF files need the desktop app. `npm run test:server` tests the server.
+
 ## Android app
 
 Cozy Shelves also comes as an Android app, built on the browser version: `android/` holds a small Kotlin project whose

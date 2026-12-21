@@ -152,8 +152,8 @@ export async function mount(container, ctx, params = {}) {
       // (Firefox and Safari keep no folder handle); the Android app lost the folder's permission (reason 'lost');
       // all need a click, so the buttons stand here (api-web.js web:reopen)
       for (const a of state.library?.web?.attention || []) {
-        const label = a.reason === 'permission' ? tr({ de: 'Zugriff auf „{n}“ erlauben', en: 'Allow access to “{n}”' }, { n: a.name }) : tr({ de: 'Ordner „{n}“ erneut wählen', en: 'Choose the folder “{n}” again' }, { n: a.name });
-        right.querySelector('.menu-welcome').appendChild(h('p.menu-nofolder', h('span.muted', a.reason === 'permission'
+        const label = a.reason === 'server' ? tr({ de: 'Noch einmal versuchen', en: 'Try again' }) : a.reason === 'permission' ? tr({ de: 'Zugriff auf „{n}“ erlauben', en: 'Allow access to “{n}”' }, { n: a.name }) : tr({ de: 'Ordner „{n}“ erneut wählen', en: 'Choose the folder “{n}” again' }, { n: a.name });
+        right.querySelector('.menu-welcome').appendChild(h('p.menu-nofolder', h('span.muted', a.reason === 'server' ? tr({ de: 'Der Server mit dem Ordner „{n}“ ist gerade nicht erreichbar.', en: 'The server with the folder “{n}” cannot be reached right now.' }, { n: a.name }) : a.reason === 'permission'
           ? tr({ de: 'Der Browser braucht wieder deine Erlaubnis für den Bücherordner.', en: 'The browser needs your permission for the book folder again.' })
           : a.reason === 'lost'
             ? tr({ de: 'Die App hat keinen Zugriff mehr auf den Bücherordner.', en: 'The app no longer has access to the book folder.' })

@@ -6,7 +6,7 @@
 const { classify, extractIsbn, stripNumbering, norm, folderDepartmentId, isFolderDepartmentId, folderDisplayName, isLeftoverFolder } = require('./classify');
 const { DEFAULT_DEPARTMENT, departmentById, departmentOrder, legacyDepartmentId } = require('./taxonomy');
 const { normalizeLanguage } = require('./language');
-const { isFinished } = require('./reading-log');
+const { isFinished, setReadMark } = require('./reading-log');
 
 const BOOK_EXT = new Set(['.pdf', '.epub', '.mobi', '.azw', '.azw3', '.azw4', '.prc', '.kf8', '.fb2', '.fbz', '.cbz', '.djvu', '.djv', '.txt', '.md', '.markdown', '.html', '.htm', '.xhtml', '.docx', '.rtf']);
 const FORMAT_OF = (ext) => ({ '.markdown': 'md', '.htm': 'html', '.xhtml': 'html', '.azw': 'mobi', '.azw4': 'azw3', '.prc': 'mobi', '.kf8': 'azw3', '.djv': 'djvu' }[ext] || ext.slice(1));
@@ -337,7 +337,42 @@ function searchBooks(books, query, { limit = 100, publicBook: pub = (b) => b } =
   return scored.slice(0, limit).map(([, b]) => pub(b));
 }
 
+/** calibre's metadata (b.calibre.meta) into the record: it wins over what the file says about itself. */
+function applyCalibreMeta(b) {
+  const m = b.calibre?.meta;
+  if (!m) return;
+  const unknown = /^(unknown|unbekannt)$/i;
+  if (clean(m.title)) b.title = clean(m.title);
+  if (clean(m.author) && !unknown.test(clean(m.author))) b.author = clean(m.author);
+  const lang = normalizeLanguage(m.language);
+  if (lang) b.language = lang;
+  if (m.series) { b.series = clean(m.series, 200); b.seriesIndex = m.seriesIndex != null ? m.seriesIndex : null; }
+  if (clean(m.publisher)) b.publisher = clean(m.publisher);
+  if (m.year) b.year = m.year;
+  const isbn = normalizeIsbn(m.isbn);
+  if (isbn) b.isbn = isbn;
+}
+/**
+ * "Gelesen" from a column of calibre. Only a change counts: what the reader marks here stays, until calibre says
+ * something new. The first time a book that calibre calls unread is left as it is.
+ */
+function applyCalibreRead(b, { read, at }) {
+  const before = b.calibre.read;
+  b.calibre.read = read;
+  if (before === read || (before === undefined && !read)) return;
+  if (read && isFinished(b)) return;
+  setReadMark(b, read, at || Date.now());
+}
+/** The place of a book of a calibre library (calibre.js shelvesFor). */
+function applyCalibrePlace(b, p) {
+  b.departmentId = p.departmentId; b.department = p.department; b.departmentEn = p.departmentEn; b.departmentKey = p.departmentKey;
+  b.shelf = p.shelf; b.shelfKey = p.shelf;
+  if (p.shelfKind) b.shelfKind = p.shelfKind; else delete b.shelfKind;
+  b.departmentSource = 'calibre';
+}
+
 module.exports = {
+  applyCalibreMeta, applyCalibrePlace, applyCalibreRead,
   BOOK_EXT, FORMAT_OF, MAX_DEPTH, IGNORE_DIRS, MIN_FILE_SIZE, TEXT_SAMPLE_MAX, PENDING_SHELF, PUBLIC_FIELDS, SHELF_FIELDS, INHERIT_FIELDS, UPDATE_FIELDS,
   baseName, extName, byFolderName, isNoteOrTemp, RESOURCE_DIR, skipDir, isBookFile, clean, normalizeIsbn, localDay, looksLikeAuthor, titleFromFilename, authorFromFilename,
   guessLanguage, colorFromString, isChessBook, setBookDepartment, setFolderDepartment, assignFromFolder, publicBook, computeDepartments, resolveDepartment, moveBook,

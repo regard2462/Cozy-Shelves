@@ -14,6 +14,9 @@ import * as wiki from '../../../electron/feeds/wiki.js';
 import * as dict from '../../../electron/feeds/dict.js';
 import { idb, WebStore } from '../web/idb.js';
 import { WebLibrary } from '../web/web-library.js';
+import { hasServer, connect, logout, blobAddress } from '../web/server.js';
+import { Sync, remote, isServerFolder } from '../web/sync.js';
+import { setRemotePictures } from './poster-store.js';
 import { sourceFromHandle, sourceFromFiles, sourceFromBridge, bridgeFolderPicked, bridgeListed, bridge } from '../web/web-files.js';
 
 // the version is written in by build/web.js
@@ -48,6 +51,9 @@ export async function installWebApi() {
   const on = (ch) => (fn) => { if (!listeners.has(ch)) listeners.set(ch, new Set()); listeners.get(ch).add(fn); return () => listeners.get(ch)?.delete(fn); };
   const emit = (ch, p) => { for (const fn of [...(listeners.get(ch) || [])]) { try { fn(p); } catch (e) { console.error('[api-web]', ch, e); } } };
 
+  // ---- the self-hosted server behind the page, if there is one (server/index.js) -----------------------------------
+  const server = hasServer() ? await connect() : null;
+
   // ---- settings --------------------------------------------------------------------------------------------------
   const settings = new WebStore('settings', DEFAULTS);
   const fresh = (await idb.get('kv', 'settings')) === undefined;
@@ -57,12 +63,34 @@ export async function installWebApi() {
   if (fresh) settings.data.graphics.tierSchema = 1;
   const phoneMigrated = migratePhoneGraphics(settings.data, phoneLike());
   if (migrateSettings(settings.data) || fresh || phoneMigrated) settings.save();
+  if (server) {
+    // its folders come first, the ones this device added itself stay behind them
+    const own = (settings.data.folders || []).filter((f) => !isServerFolder(f?.id));
+    settings.data.folders = [...server.folders.map((f) => ({ id: 'srv-' + f.key, path: f.name, mode: f.mode, kind: 'server', key: f.key })), ...own];
+    settings.save();
+  }
   // the appearance is read by app/theme-boot.js from localStorage before the page is drawn (no sync IPC here)
   try { localStorage.setItem('lesesaal.theme', settings.data?.ui?.theme || 'sepia'); } catch {}
 
   // ---- library ---------------------------------------------------------------------------------------------------
-  const lib = new WebLibrary({ settings, emit });
+  let sync = null;
+  const syncTheme = () => { try { localStorage.setItem('lesesaal.theme', settings.data?.ui?.theme || 'sepia'); } catch {} };
+  const lib = new WebLibrary({ settings, emit, before: !hasServer() ? null : async (l) => {
+    // the memory of the other devices comes first: what they have read in need not be opened here again
+    sync = new Sync({ lib: l, settings, onSettings: () => { syncTheme(); emit('settings:changed', settings.get()); } });
+    sync.fresh = fresh;
+    await sync.load();
+    if (server) await Promise.race([sync.run(), new Promise((r) => setTimeout(r, 20000))]); else sync.soon(30000);
+    sync.listen();
+  } });
   await lib.ready;
+  // a tab that is closed right after a change: what waits for its turn is written at once
+  window.addEventListener('pagehide', () => { for (const s of [settings, lib.db, lib.stats]) if (s.timer) s.flush(); });
+  if (hasServer()) {
+    setRemotePictures(remote);
+    // books that arrive on the server while the page is open
+    setInterval(() => { if (document.visibilityState === 'visible' && !lib.scanState.active) lib.scanAll(); }, 15 * 60000);
+  }
   const L = (fn) => async (...a) => { await lib.ready; return fn(...a); };
   const library = {
     getState: L(() => lib.getState()),
@@ -117,13 +145,20 @@ export async function installWebApi() {
       // letters of every script stay: the gallery shows the file name as the title
       const file = String(name || 'aquarell-' + Date.now()).replace(/[^\p{L}\p{N}.-]+/gu, '_') + '.png';
       await idb.put('paintings', file, { name: file, dataUrl, mtime: Date.now() });
+      if (hasServer()) remote.put('paintings', file, await (await fetch(dataUrl)).blob());
       return { path: file, url: dataUrl };
     },
     paintings: async () => {
-      const list = (await idb.getAll('paintings')) || [];
-      return list.filter((p) => p && p.dataUrl).map((p) => ({ path: p.name, name: p.name, url: p.dataUrl, mtime: p.mtime || 0 })).sort((a, b) => b.mtime - a.mtime);
+      const list = ((await idb.getAll('paintings')) || []).filter((p) => p && p.dataUrl).map((p) => ({ path: p.name, name: p.name, url: p.dataUrl, mtime: p.mtime || 0 }));
+      if (hasServer()) {
+        const there = (await remote.list('paintings')) || [], here = new Set(list.map((p) => p.name)), names = new Set(there.map((p) => p.key));
+        for (const p of there) if (!here.has(p.key)) list.push({ path: p.key, name: p.key, url: blobAddress('paintings', p.key, p.mtime), mtime: p.mtime });
+        // painted while the server was away
+        for (const p of list) if (here.has(p.name) && !names.has(p.name)) fetch(p.url).then((r) => r.blob()).then((b) => remote.put('paintings', p.name, b));
+      }
+      return list.sort((a, b) => b.mtime - a.mtime);
     },
-    deletePainting: async (p) => { if (typeof p === 'string') await idb.del('paintings', p); return true; },
+    deletePainting: async (p) => { if (typeof p === 'string') { await idb.del('paintings', p); if (hasServer()) await remote.del('paintings', p); } return true; },
     exportImage: async (dataUrl, suggested) => download(dataUrl, suggested || 'bild.png'),
     readJson: async () => null,
     readTextFile: async () => null,
@@ -188,6 +223,9 @@ export async function installWebApi() {
   handlers.set('library:markRead', async (e, id, read) => { await lib.ready; return lib.markRead(id, read); });
   // the browser version: a folder's permission once more, or the folder picked again (a button in the menu)
   handlers.set('web:reopen', async (e, id) => { await lib.ready; return lib.reopen(id); });
+  // the self-hosted server: is it there, does it want a password; its password forgotten on this device
+  handlers.set('server:status', async () => (hasServer() ? { online: sync?.state === 'ok', password: !!server?.password, version: server?.version || null } : null));
+  handlers.set('server:logout', async () => { await sync?.run(); await logout(); });
   handlers.set('fulltext:status', async () => ({ enabled: false, total: 0, done: 0, notext: 0, errors: 0, bytes: 0, running: false, paused: 'off', current: null, web: true }));
   handlers.set('fulltext:search', async (e, { q } = {}) => ({ ok: false, q, books: [], totalBooks: 0, totalHits: 0, error: 'Nur in der Cozy-Shelves-App für den Desktop / Only in the Cozy Shelves desktop app' }));
   handlers.set('fulltext:activity', async () => true);
@@ -235,7 +273,7 @@ export async function installWebApi() {
     },
     // the answer of the app's background folder listing (BooksBridge.listFilesAsync, MainActivity.deliverListing)
     androidListing: (result) => bridgeListed(result),
-    reopen: (id) => lib.reopen(id),
+    reopen: (id) => lib.reopen(id), sync,
     flush: () => lib.flush(),
   };
   return api;

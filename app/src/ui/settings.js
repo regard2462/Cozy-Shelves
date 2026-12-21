@@ -324,12 +324,27 @@ export async function mount(container, ctx, params = {}) {
     controller: () => controllerSection({ s: () => s, set, slider, toggle, note, groupTitle, debounced, keep, bus }),
 
     library: () => {
+      // the self-hosted server behind the page (core/api-web.js)
+      const serverRows = () => {
+        if (!s.folders?.some((f) => f.kind === 'server')) return [];
+        const line = h('div.row', h('span.small', '…'));
+        api.invoke('server:status').then((st) => {
+          if (!st) { line.remove(); return; }
+          clear(line);
+          line.append(h('span.small', st.online ? tr({ de: 'Mit dem Server verbunden. Lesestand, Lesezeichen und Bilder an den Wänden sind auf allen Geräten gleich.', en: 'Connected to the server. Reading positions, bookmarks and the pictures on the walls are the same on every device.' })
+            : tr({ de: 'Der Server ist gerade nicht erreichbar. Änderungen werden nachgereicht.', en: 'The server cannot be reached right now. Changes are handed in later.' })));
+          if (st.password) line.append(h('button.btn.small.ghost', { onclick: () => api.invoke('server:logout') }, tr({ de: 'Abmelden', en: 'Log out' })));
+        }).catch(() => line.remove());
+        return [line];
+      };
       const rows = (s.folders || []).map((f, i) => h('div.folder-row',
         h('span.path', f.path),
-        h('span.small.muted', t('settings.mode.' + (f.mode || 'structured'))),
-        h('button.btn.small.ghost', { onclick: async () => { const folders = s.folders.filter((_, k) => k !== i); await api.library.setFolders(folders); await set({ folders }); render(); } }, t('settings.remove'))));
+        h('span.small.muted', f.kind === 'server' ? tr({ de: 'auf dem Server', en: 'on the server' }) : t('settings.mode.' + (f.mode || 'structured'))),
+        // the server's folders are set up on the server
+        f.kind === 'server' ? null : h('button.btn.small.ghost', { onclick: async () => { const folders = s.folders.filter((_, k) => k !== i); await api.library.setFolders(folders); await set({ folders }); render(); } }, t('settings.remove'))));
       return [
         groupTitle(t('settings.folders')),
+        ...serverRows(),
         rows.length ? rows : note(tr({ de: 'Noch kein Bücherordner. Füge einen hinzu, damit sich die Regale füllen.', en: 'No book folder yet. Add one so the shelves fill up.' })),
         h('div.row', { style: { marginTop: '14px' } },
           h('button.btn', { onclick: async () => { const f = await api.library.addFolder('structured'); if (f) { s.folders = f; render(); } } }, '＋ ' + t('settings.addStructured')),

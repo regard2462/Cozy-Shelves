@@ -1,0 +1,24 @@
+# docker compose up -d --build     then open http://<this machine>:8099
+services:
+  cozy-shelves:
+    build: .
+    image: cozy-shelves
+    restart: unless-stopped
+    ports:
+      - "8099:8099"
+    volumes:
+      # your books, read only. A calibre library is recognised by itself
+      - ./books:/books:ro
+      # reading positions, bookmarks, covers, the pictures on the walls
+      - cozy-data:/data
+    environment:
+      # the name your folder gets in the settings; several folders: "Romane=/books;Fachbuch=/more?auto"
+      COZY_BOOKS: "Bücher=/books"
+      # anybody who can open the address can read the books: set a password in a file .env (COZY_PASSWORD=...)
+      COZY_PASSWORD: "${COZY_PASSWORD:-}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+volumes:
+  cozy-data:

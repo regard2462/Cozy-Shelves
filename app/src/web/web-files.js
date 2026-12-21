@@ -1,4 +1,4 @@
-// Where the books of the browser version come from. Three kinds of folder source:
+// Where the books of the browser version come from. Four kinds of folder source:
 //   'handle'  a FileSystemDirectoryHandle from showDirectoryPicker() (Chromium, Edge, Opera): it is kept in IndexedDB
 //             and found again after a reload; reading it then needs the permission once more (a click in the page).
 //   'files'   the FileList of <input type="file" webkitdirectory> (Firefox, Safari): read-only, gone with the page, the
@@ -7,9 +7,12 @@
 //   'bridge'  the Android app (android/, docs/strands/android.md): the folder was picked in the system's picker, the
 //             app lists it through window.AndroidBooks and serves every file under /books/<key>/<path> of the page's
 //             own origin, so fetch() gives the File. Android keeps the permission: no click after a restart.
+//   'server'  a folder of the self-hosted server (server/books.js): listed by /api/folders/<key>, read from
+//             /books/<key>/<path>; the ids of these folders start with 'srv-' and are the same on every device.
 // The files never leave the device; nothing is copied.
 import { MAX_DEPTH, IGNORE_DIRS, skipDir, isBookFile, baseName } from '../../../electron/library/shelving.js';
 import { idb } from './idb.js';
+import { callJson, bookAddress } from './server.js';
 
 const PICKER_ID = 'cozy-shelves-books';
 const PAGE_RE = /\.(html?|xhtml|mht|mhtml)$/i;
@@ -147,7 +150,22 @@ export async function listBooks(source) {
     return fromFlat([...source.files].map((f) => ({ path: f.webkitRelativePath || f.name, name: f.name, size: f.size, mtime: f.lastModified, file: async () => f })));
   }
   if (source.kind === 'bridge') return fromBridge(source);
+  if (source.kind === 'server') return fromServer(source);
   return null;
+}
+
+/** A folder source of the self-hosted server. */
+export const sourceFromServer = ({ key, name, mode = 'structured' }) => ({ id: 'srv-' + key, name, mode, kind: 'server', key, available: true });
+async function fromServer(source) {
+  let list;
+  try { list = (await callJson('folders/' + encodeURIComponent(source.key))).files; } catch (e) { console.warn('[web-files] server folder', source.name, e?.message || e); return null; }
+  // the server has filtered the list already; `cal` is what a calibre library knows about the book
+  return list.map((e) => ({ ...e, file: async () => {
+    const res = await fetch(bookAddress(source.key, e.relPath));
+    if (!res.ok) throw new Error(`HTTP ${res.status} for ${e.relPath}`);
+    const blob = await res.blob();
+    return new File([blob], e.name, { type: blob.type, lastModified: e.mtime });
+  } }));
 }
 
 /** The listing of the app (relative paths below the folder); the files come through fetch() of /books/<key>/<path>. */

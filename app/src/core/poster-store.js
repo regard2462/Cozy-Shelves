@@ -17,10 +17,30 @@ const run = async (mode, fn) => {
   });
 };
 
+// The self-hosted server (web/sync.js `remote`) keeps a copy of every picture, so that a poster hangs on each device:
+// '<id>' is the picture, '<id>.json' what is known about it.
+let remote = null;
+export const setRemotePictures = (r) => { remote = r; };
+const send = async (rec) => { const { blob, ...about } = rec; if (await remote.put('posters', rec.id, blob)) await remote.put('posters', rec.id + '.json', JSON.stringify(about)); };
+async function fetchPicture(id) {
+  const about = await remote.get('posters', id + '.json'), blob = about && await remote.get('posters', id);
+  if (!blob) return undefined;
+  try { const rec = { ...JSON.parse(await about.text()), id, blob }; await run('readwrite', (s) => s.put(rec)); return rec; } catch { return undefined; }
+}
+
 /** Every picture, the newest first. */
-export const pictures = async () => ((await run('readonly', (s) => s.getAll())) || []).sort((a, b) => (b.at || 0) - (a.at || 0));
-export const picture = (id) => run('readonly', (s) => s.get(id));
-export const removePicture = (id) => run('readwrite', (s) => s.delete(id));
+export const pictures = async () => {
+  const list = (await run('readonly', (s) => s.getAll())) || [];
+  const there = remote ? await remote.list('posters') : null;
+  if (there) {
+    const names = new Set(there.map((x) => x.key)), here = new Set(list.map((x) => x.id));
+    for (const n of names) if (n.endsWith('.json') && !here.has(n.slice(0, -5))) { const rec = await fetchPicture(n.slice(0, -5)); if (rec) list.push(rec); }
+    for (const rec of list) if (!names.has(rec.id + '.json')) send(rec);   // hung while the server was away
+  }
+  return list.sort((a, b) => (b.at || 0) - (a.at || 0));
+};
+export const picture = async (id) => (await run('readonly', (s) => s.get(id))) || (remote ? fetchPicture(id) : undefined);
+export const removePicture = async (id) => { await run('readwrite', (s) => s.delete(id)); if (remote) { await remote.del('posters', id + '.json'); await remote.del('posters', id); } };
 
 const hash = async (blob) => {
   const buf = await blob.arrayBuffer();
@@ -51,6 +71,7 @@ export async function addPicture(blob, { title = '', bookId = null } = {}) {
   const small = await new Promise((r) => c.toBlob(r, alpha ? 'image/png' : 'image/jpeg', 0.9));
   const rec = { id, blob: small, w, h, alpha, title: String(title).slice(0, 200), bookId, at: Date.now() };
   await run('readwrite', (s) => s.put(rec));
+  if (remote) send(rec);
   return rec;
 }
 

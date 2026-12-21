@@ -207,6 +207,9 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   // other origins (the map tiles, Wikipedia) and ranged requests (a cache cannot hold a 206) go to the network
   if (url.origin !== self.location.origin || req.headers.has('range')) return;
+  // the self-hosted server's own addresses (server/index.js): books, covers and the memory are never cached here
+  const rel = url.href.startsWith(self.registration.scope) ? url.href.slice(self.registration.scope.length) : '';
+  if (/^(api|books)\\//.test(rel)) return;
   event.respondWith((async () => {
     const cache = await caches.open(CACHE);
     // a page is the same file whatever its query (?platform=...); everything else is matched as asked

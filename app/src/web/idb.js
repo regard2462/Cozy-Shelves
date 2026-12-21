@@ -4,11 +4,12 @@
 //   text     the text sample of a book (a string), by book id
 //   handles  FileSystemDirectoryHandle objects, by folder id (Chromium keeps them across reloads)
 //   paintings the watercolours painted at the easel, by name
+//   sync     what the self-hosted server was last known to hold, by document (web/sync.js)
 // Every call opens the database once and keeps it; a browser that blocks IndexedDB (a private window with
 // storage switched off) makes every read answer undefined and every write a no-op, the app then runs without memory.
 const DB_NAME = 'lesesaal-web';
-const DB_VERSION = 1;
-const STORES = ['kv', 'covers', 'text', 'handles', 'paintings'];
+const DB_VERSION = 2;
+const STORES = ['kv', 'covers', 'text', 'handles', 'paintings', 'sync'];
 
 let dbPromise = null;
 function open() {
@@ -98,6 +99,7 @@ export class WebStore {
   }
   onChange(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
   save() {
+    this.onSave?.();   // (the synchronisation looks for what changed)
     const now = Date.now();
     if (!this.firstDirtyAt) this.firstDirtyAt = now;
     // a huge document (thousands of books) is written less often: about one percent of the time at most

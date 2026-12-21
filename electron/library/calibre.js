@@ -412,4 +412,26 @@ function descriptionOf(html) {
 /** The authors the way the shelves write them: "A & B". */
 const authorOf = (e) => e.authors.map(clean).filter(Boolean).join(' & ');
 
-module.exports = { isGroup, readColumn, readState, configDirs, findLibraries, showLink, GROUP_TYPES, GROUPS, PREFERRED, NEVER_BOOKS, DB_FILE, COVER_FILE, detectCalibre, readCalibre, readCalibreRetry, readDb, readOpfs, pickFormat, departmentOf, departmentId, stableId, descriptionOf, authorOf, languageNames, bookDirs, yearOf };
+/**
+ * Where every book of a library stands when the folder is grouped by `wanted` (a column that is gone in calibre, or not
+ * there in the OPF files: the default until it is back). A series is a shelf of its own where at least two of its books
+ * stand in the same department. Shared by the desktop's scanner and the self-hosted server.
+ * @returns { by, places: [{ departmentId, department, departmentEn, departmentKey, shelf, shelfKind }] }
+ */
+function shelvesFor(data, wanted) {
+  const by = isGroup(wanted) && (wanted[0] !== '#' || data.columns.some((c) => c.key === wanted)) ? wanted : GROUPS[0];
+  const deps = data.books.map((e) => departmentOf(e, by, data));
+  const seriesKey = (dep, e) => dep.name.toLowerCase() + '\u0000' + e.series.toLowerCase();
+  const inSeries = new Map();
+  data.books.forEach((e, i) => { if (e.series) { const k = seriesKey(deps[i], e); inSeries.set(k, (inSeries.get(k) || 0) + 1); } });
+  return { by, places: data.books.map((e, i) => {
+    const dep = deps[i];
+    // the branch of a tag tree is the shelf, else the series
+    const inOwn = by !== 'series' && !dep.shelf && e.series && inSeries.get(seriesKey(dep, e)) >= 2;
+    return { departmentId: departmentId(dep.name, dep.untagged), department: dep.name, departmentEn: dep.nameEn, departmentKey: dep.key, shelf: dep.shelf || (inOwn ? e.series : null),
+      // inside a series the volumes stand in their order, whatever order the shelves use otherwise (shelf-arrange.js)
+      shelfKind: e.series && (inOwn || by === 'series') ? 'series' : null };
+  }) };
+}
+
+module.exports = { shelvesFor, isGroup, readColumn, readState, configDirs, findLibraries, showLink, GROUP_TYPES, GROUPS, PREFERRED, NEVER_BOOKS, DB_FILE, COVER_FILE, detectCalibre, readCalibre, readCalibreRetry, readDb, readOpfs, pickFormat, departmentOf, departmentId, stableId, descriptionOf, authorOf, languageNames, bookDirs, yearOf };
