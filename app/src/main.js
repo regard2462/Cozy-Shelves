@@ -678,6 +678,8 @@ function bindKeys() {
       case 'Tab': e.preventDefault(); wheel?.show(true); break;
       case 'KeyG': openPanel('menu', { tab: 'places' }, ctx); break;
       case 'KeyN': if (e.ctrlKey || e.metaKey || e.altKey) return; openPanel('posters', {}, ctx); break;
+      // U: "Stöbern", the library narrowed down by clicks instead of typing (ui/browse.js)
+      case 'KeyU': if (e.ctrlKey || e.metaKey || e.altKey) return; openPanel('browse', {}, ctx); break;
       case 'KeyM': openPanel('records', {}, ctx); break;
       // the programmes of the desktop app: the browser version says so instead of opening an empty panel
       case 'KeyV': if (!has('mediathek')) { toast(tr(UNAVAILABLE)); return; } openPanel('mediathek', {}, ctx); break;

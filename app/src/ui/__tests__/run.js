@@ -55,6 +55,37 @@ globalThis.document = globalThis.document || { documentElement: {} };
     assert.strictEqual(R.formatDate('not a date', 'en'), '');
   });
 
+  console.log('finding a book without typing (core/facets.js)');
+  const F = await importApp('app/src/core/facets.js');
+  await test('the name an author is filed under', () => {
+    const is = (a, b) => assert.strictEqual(F.surnameFirst(a), b);
+    is('Thomas Mann', 'Mann, Thomas'); is('Mann, Thomas', 'Mann, Thomas'); is('García Márquez, Gabriel', 'García Márquez, Gabriel');
+    is('Thomas Mann, Heinrich Mann', 'Mann, Thomas'); is('Terry Pratchett & Neil Gaiman', 'Pratchett, Terry'); is('Homer', 'Homer'); is('', '');
+    is('Martin Luther King, Jr.', 'King, Martin Luther'); is('van Gogh, Vincent', 'van Gogh, Vincent');
+  });
+  await test('the letters of titles: articles, accents, digits', () => {
+    const l = (t) => F.lettersOf(F.titleKey(t));
+    assert.deepStrictEqual(['Der Zauberberg', 'The Hobbit', 'Ödipus', '„Effi Briest“', '1984', 'Война и мир', 'Die', "L'Étranger"].map(l), ['za', 'ho', 'od', 'ef', '#', '#', 'di', 'le']);
+  });
+  await test('ten thousand books narrowed down, the numbers add up', () => {
+    const books = [];
+    for (let i = 0; i < 10000; i++) books.push({ id: 'b' + i, title: `Buch ${i}`, author: `Vor ${String.fromCharCode(65 + i % 26)}${String.fromCharCode(97 + i % 7)}name`, department: 'D' + i % 12, shelf: 'S' + i % 5, language: i % 3 ? 'de' : 'en', year: 1900 + i % 120, progress: i % 50 ? 0 : 1 });
+    const index = F.indexBooks(books), all = F.narrow(index);
+    assert.strictEqual(all.hits.length, 10000);
+    assert.strictEqual([...all.letters.values()].reduce((a, b) => a + b, 0), 10000);
+    for (const f of ['department', 'language', 'decade', 'status']) assert.strictEqual(all.facets[f].reduce((a, x) => a + x[1], 0), 10000, f);
+    const t = performance.now();
+    const one = F.narrow(index, { department: 'D3', letter: 'd' }), two = F.narrow(index, { department: 'D3', letter: 'dd' });
+    assert(performance.now() - t < 250, 'slow');
+    assert(one.hits.every((e) => e.department === 'D3' && e.byAuthor[0] === 'd') && one.hits.length > 0);
+    // the promise of a number is kept: choosing a value leaves exactly as many books as it said
+    for (const [v, n] of one.facets.language) assert.strictEqual(F.narrow(index, { department: 'D3', letter: 'd', language: v }).hits.length, n);
+    for (const [v, n] of one.facets.department) assert.strictEqual(F.narrow(index, { department: v, letter: 'd' }).hits.length, n);
+    assert.strictEqual(one.second.get('dd') || 0, two.hits.length);
+    assert.strictEqual(one.facets.department.length > 1, true);
+    assert.strictEqual(new Set(F.order(one.hits, 'chance', 5)).size, one.hits.length);
+  });
+
   console.log('the German texts of the interface');
   await test('no dash as punctuation in a German text of the panels', () => {
     const dirs = [path.join(ROOT, 'app', 'src', 'ui'), path.join(ROOT, 'app', 'src', 'i18n'), path.join(ROOT, 'app', 'src', 'input')];

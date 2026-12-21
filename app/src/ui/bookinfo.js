@@ -7,6 +7,7 @@ import { isGeneratedCover } from '../world/book-art.js';
 import { readButton, readLine, copiesBlock } from './shelf-info.js';
 import { markRead } from './shelves.js';
 import { createCoverPicker } from './cover-picker.js';
+import { surnameFirst } from '../core/facets.js';
 import { has } from '../core/platform.js';
 
 const FORMAT_LABEL = { pdf: 'PDF', epub: 'EPUB', mobi: 'MOBI', azw3: 'AZW3', fb2: 'FB2', cbz: 'CBZ', djvu: 'DjVu', txt: 'TXT', md: 'Markdown', html: 'HTML', docx: 'Word', rtf: 'RTF' };
@@ -58,6 +59,8 @@ export async function mount(container, ctx, params = {}) {
     const main = h('div.rd-bi-main',
       h('div.rd-bi-title', book.title || T('Ohne Titel', 'Untitled')),
       book.author ? h('div.rd-bi-author', book.author) : null,
+      // from one book to its neighbours: the author, the series (ui/browse.js)
+      h('div.rd-bi-more-of', moreOf('author', surnameFirst(book.author), T('Mehr von {n}', 'More by {n}', { n: book.author })), moreOf('series', String(book.series || '').trim(), T('Ganze Reihe zeigen', 'Show the whole series'))),
       h('div.rd-bi-place', '📚 ', [book.department, book.shelf].filter(Boolean).join(' › ') || T('Nicht einsortiert', 'Not shelved'), book.borrowed ? h('span.muted', ' · ' + T('im Korb', 'in the basket')) : null),
       h('div.rd-bi-facts', facts.map((f) => h('span.rd-bi-fact', f))),
       book.description ? [desc, moreToggle(desc)] : null,
@@ -69,6 +72,7 @@ export async function mount(container, ctx, params = {}) {
         book.borrowed
           ? h('button.btn', { onclick: () => { bus.emit('book:return', { id: book.id }); book.borrowed = false; ctx.toast?.(T('Zurück ins Regal gestellt', 'Returned to the shelf')); render(); } }, '↩ ' + T('Zurück ins Regal', 'Return to shelf'))
           : h('button.btn', { onclick: () => { bus.emit('book:borrow', { id: book.id }); book.borrowed = true; ctx.toast?.(T('In den Korb gelegt', 'Added to the basket')); render(); } }, '🧺 ' + T('In den Korb', 'Add to basket')),
+        ctx.state?.library?.departments?.length ? h('button.btn.ghost', { onclick: () => { if (!ctx.state.entered) bus.emit('world:enter'); bus.emit('world:goto-book', { id: book.id }); } }, '⌖ ' + T('Im Regal zeigen', 'Show on the shelf')) : null,
         coverUrl && ctx.posters ? h('button.btn.ghost', { onclick: async () => {
           try { const r = await fetch(coverUrl); if (!ctx.posters().take(await addPicture(await r.blob(), { title: book.title, bookId: book.id }))) return; ctx.close(); }
           catch (e) { console.warn('[bookinfo] poster', e?.message || e); }
@@ -84,8 +88,14 @@ export async function mount(container, ctx, params = {}) {
     panel.append(
       h('div.panel-header', T('Buch', 'Book'), h('span.spacer'), h('button.btn.small.icon', { onclick: ctx.close, title: T('Schließen', 'Close'), 'aria-label': T('Schließen', 'Close') }, '✕')),
       h('div.panel-body', h('div.rd-bi-cover', cover, picker.tools()), main),
-      picker.panel(),
+      picker.panel() || '',   // (append() writes a null out as the word)
     );
+  }
+
+  function moreOf(facet, value, text) {
+    const same = (b) => b.id !== book.id && (facet === 'author' ? surnameFirst(b.author) : String(b.series || '').trim()) === value;
+    if (!value || !(ctx.state?.library?.books || []).some(same)) return null;
+    return h('button.rd-bi-more.linkish', { type: 'button', onclick: () => { ctx.close(); ctx.openPanel('browse', { sel: { [facet]: value } }); } }, text);
   }
 
   /** “mehr / weniger” for a long description – a real button so the keyboard reaches it */

@@ -14,6 +14,7 @@ const registry = {
   watercolor: () => import('./watercolor/watercolor-panel.js'),
   gallery: () => import('./gallery/gallery-panel.js'),
   posters: () => import('./posters-panel.js'),   // own pictures and covers on the walls (key N)
+  browse: () => import('./browse.js'),          // "Stöbern": a book found without typing (key U)
   basket: () => import('./basket.js'),
   menu: () => import('./menu.js'),
   settings: () => import('./settings.js'),
