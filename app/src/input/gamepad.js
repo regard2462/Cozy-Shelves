@@ -282,16 +282,27 @@ export class GamepadInput {
     // ---- buttons
     if (this.pressed('start')) { this.ctx.openPanel('menu', {}); return; }
     if (this.pressed('y')) { this.ctx.openPanel('basket', {}); return; }
-    if (this.pressed('a')) act('E');
+    // a poster in the hand (world/posters.js): A hangs it, B puts it away, LB and RB turn it by 45°, the pad's up and down
+    // change its size
+    const po = w.posters;
+    if (po?.carry) {
+      if (this.pressed('a')) act('E');
+      if (this.pressed('b')) po.cancel();
+      if (this.pressed('lb')) po.eighth(1);
+      if (this.pressed('rb')) po.eighth(-1);
+      if (this.pressed('up')) po.scale(1);
+      if (this.pressed('down')) po.scale(-1);
+    } else if (this.pressed('a')) act('E');
     if (this.pressed('x')) act('Space');
     if (this.pressed('b') && p.seated) act('Space');
     if (this.pressed('r3')) { if (p.seated) act('Space'); else if (w.actions.target?.type === 'seat' && w.actions.target.near) act('E'); }
     if (this.pressed('l3')) this.run = !this.run;
     // LB and RB: the second and the third key of the book card (R Lesen and F Info; on the table F Info and R Ins Regal)
     const t = w.actions.target;
-    if (this.pressed('lb') || this.pressed('rb')) {
+    if (!po?.carry && (this.pressed('lb') || this.pressed('rb'))) {
       const left = this.pressed('lb');
-      if (t?.type === 'book') act(left ? 'R' : 'F');
+      if (t?.type === 'poster') act('F');
+      else if (t?.type === 'book') act(left ? 'R' : 'F');
       else if (t?.type === 'tablebook') act(left ? 'F' : 'R');
     }
     // View: tapped the places, held the department wheel (released: walk there, as with Tab). Only a press that began

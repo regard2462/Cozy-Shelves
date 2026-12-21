@@ -14,6 +14,7 @@ import './ui/reader/tts-client.js';   // side effect: registers the bus handlers
 import { mediaPlayer } from './media/media-player.js';
 import { activeTransport } from './media/transport.js';
 import { initMediaSession } from './media/media-session.js';
+import { PosterBar } from './ui/poster-bar.js';
 import { MediaBar, mediaAction } from './ui/media-bar.js';
 import { FilmFullscreen } from './ui/film-fullscreen.js';
 import { HALL } from './world/layout.js';
@@ -73,6 +74,8 @@ const ctx = {
   openWheel: () => { if (!currentPanel()) wheel?.show(false); },
   recentCount: () => state.recent.length,
   theme: () => currentTheme(),
+  posters: () => world.posters,
+  lookAtPoster: (id) => lookAtPoster(id),
   setTheme: (t) => (THEMES.includes(t) ? api.settings.set({ ui: { theme: t } }) : null),
 };
 
@@ -132,6 +135,7 @@ async function main() {
   // the sounds of the world follow it (audio/soundscape.js): weather, hour, season, fire, clock, door, listener
   audio.attachWorld(world);
   hud = new Hud($('#hud'), ctx);
+  initPosters();
   mediaPlayer.bindContext(ctx);
   mediaBar = new MediaBar($('#hud'), ctx);
   initMediaSession();
@@ -328,7 +332,8 @@ function syncPointer() {
   const open = !!currentPanel();
   // the world renders slowly behind a panel and not at all behind the full-screen reader and the world map, which
   // cover it and need every frame for themselves (world.js start)
-  world.setBackground(!open ? null : ['reader', 'worldmap'].includes(currentPanel().name) ? 'paused' : 'dim');
+  // (beside the card of a poster the room stays live: its changes show on the wall)
+  world.setBackground(!open || (currentPanel().name === 'posters' && currentPanel().params?.edit) ? null : ['reader', 'worldmap'].includes(currentPanel().name) ? 'paused' : 'dim');
   if (open && currentPanel().name === 'worldmap') stillBehind(currentPanel().el);
   world.player.enabled = !open;
   if (touchInput) touchInput.enabled = !open;
@@ -446,6 +451,33 @@ document.addEventListener('pointerlockchange', () => { if (hud) hud.showClickHin
 
 // what a thing in the world needs from the backend (the browser version has not all of it, core/platform.js)
 const FEATURE_OF = { podcasts: 'podcasts', news: 'feeds', catalog: 'catalog', mediathek: 'mediathek', browser: 'browser', audiobook: 'audiobooks', audiobooks: 'audiobooks', screen: 'mediathek' };
+// ---- the reader's own pictures on the walls (world/posters.js, ui/posters-panel.js) ---------------------------------
+let posterBar = null, posterTimer = null;
+function initPosters() {
+  posterBar = new PosterBar($('#hud'), ctx, world);
+  // the wall shows a change at once, the settings are written when the slider rests; until they have answered, what
+  // they send (an older list) changes nothing on the walls
+  world.posters.onChange = (list) => {
+    world.posters.saving = true; clearTimeout(posterTimer);
+    posterTimer = setTimeout(async () => {
+      posterTimer = null;
+      state.settings.posters = list;
+      try { await api.settings.set({ posters: list }); } catch (e) { console.warn('[posters]', e?.message || e); }
+      if (!posterTimer) world.posters.saving = false;
+    }, 350);
+  };
+}
+/** The player in front of a hung poster, looking at it (the list "An der Wand"). */
+function lookAtPoster(id) {
+  const p = world.posters.get(id), w = p && world.posters.walls.get(p.wall);
+  if (!w) return;
+  world.actions.leaveSeat();
+  const x = w.origin.x + w.right.x * p.u, z = w.origin.z + w.right.z * p.u, d = Math.min(2.6, Math.max(1.5, p.w * 1.6 + 0.7));
+  world.player.transition = null;
+  world.player.setPose(x + w.normal.x * d, z + w.normal.z * d, Math.atan2(w.normal.x, w.normal.z), Math.atan2(p.y - 1.68, d));
+  if (!state.entered) bus.emit('world:enter');
+}
+
 function onInteract(kind, payload) {
   audio.sfx('click');
   if (FEATURE_OF[kind] && !has(FEATURE_OF[kind])) { toast(tr(UNAVAILABLE)); return; }
@@ -465,6 +497,7 @@ function onInteract(kind, payload) {
     // the panel opens at the country the crosshair rests on (the whole world when it rests on the sea or the frame)
     case 'worldmap': openPanel('worldmap', { aim: wallMapAim(payload?.hit) }, ctx); break;
     case 'screen': if (mediaPlayer.current) mediaPlayer.toggle(); else openPanel('mediathek', {}, ctx); break;
+    case 'posters': openPanel('posters', { edit: payload.edit }, ctx); break;
     case 'gallery': openPanel('gallery', { slot: payload.slot }, ctx); break;
     case 'audiobook': case 'audiobooks': audiobookAction(kind, payload, ctx); break;
     case 'return': if (state.basket.length) { world.actions.returnAll(); toast(t('hud.returned')); audio.sfx('bell'); } else openPanel('basket', {}, ctx); break;
@@ -622,6 +655,7 @@ function bindKeys() {
       if (e.key === 'Escape') { const top = currentPanel(); if (top.name === 'menu' && !state.entered) return; closePanel(); e.preventDefault(); }
       return;
     }
+    if (posterBar?.onKey(e)) { e.preventDefault(); return; }
     if (fulltextKey(e)) { openPanel('search', {}, ctx); e.preventDefault(); return; }
     switch (e.code) {
       case 'Escape': openPanel('menu', {}, ctx); break;
@@ -640,6 +674,7 @@ function bindKeys() {
       case 'KeyB': openPanel('basket', {}, ctx); break;
       case 'Tab': e.preventDefault(); wheel?.show(true); break;
       case 'KeyG': openPanel('menu', { tab: 'places' }, ctx); break;
+      case 'KeyN': if (e.ctrlKey || e.metaKey || e.altKey) return; openPanel('posters', {}, ctx); break;
       case 'KeyM': openPanel('records', {}, ctx); break;
       // the programmes of the desktop app: the browser version says so instead of opening an empty panel
       case 'KeyV': if (!has('mediathek')) { toast(tr(UNAVAILABLE)); return; } openPanel('mediathek', {}, ctx); break;

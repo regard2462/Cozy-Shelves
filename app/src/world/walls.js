@@ -33,6 +33,7 @@ const PLASTER = '#f7f3ec';              // the walls' own plaster (world.js #bui
  * the parts of it that are wall (between doors and windows), and what stands on or in front of it. `u` runs along the
  * wall from its left end as seen from the room; a room's walls follow each other round the room (`s0`, `loop`), so the
  * background of a mural runs on round the corners.
+ * `hard` blocks stand on the wall itself: no poster goes there (posters.js).
  * `boxes`: [{ kind, box: THREE.Box3 }] of the furniture in the hall and the passage (fixed, unlike the book room's).
  */
 export function wallSpecs(L, boxes = []) {
@@ -78,7 +79,7 @@ export function wallSpecs(L, boxes = []) {
     for (const o of L.openings) {
       if (!on(o.x, o.z, 0.05)) continue;
       const a = alongOf(o.x, o.z);
-      if (o.kind === 'arch') block(a, o.w / 2 + CASING_W + 0.02, 0, o.h + 0.28);
+      if (o.kind === 'arch') block(a, o.w / 2 + CASING_W + 0.02, 0, o.h + 0.28, { hard: true });
       else block(a, o.w / 2 + 0.1, (o.y0 || 0) - 0.12, (o.y0 || 0) + o.h + 0.1);
     }
     for (const pl of L.placements) {
@@ -88,9 +89,9 @@ export function wallSpecs(L, boxes = []) {
       switch (pl.kind) {
         case 'painting': if (!inRoom && on(pl.x, pl.z)) block(a, (o.w || 1.2) / 2 + 0.06, y - (o.h || 0.9) / 2 - 0.06, y + (o.h || 0.9) / 2 + 0.06); break;
         case 'sconce': if (on(pl.x, pl.z)) block(a, 0.14, y - 0.17, y + 0.17); break;
-        case 'door': if (on(pl.x, pl.z)) block(a, (o.w || 2) / 2 + 0.2, 0, (o.h || 2.9) + 0.2); break;
-        case 'worldmap': if (on(pl.x, pl.z)) block(a, (o.w || 3.6) / 2 + 0.08, y - (o.h || 2.1) / 2 - 0.08, y + (o.h || 2.1) / 2 + 0.08); break;
-        case 'fireplace': if (on(pl.x, pl.z, 0.8)) { block(a, (o.w || 2.6) / 2 + 0.22, 0, 1.75); block(a, (o.w || 2.6) * 0.35 + 0.06, 0, 9); } break;
+        case 'door': if (on(pl.x, pl.z)) block(a, (o.w || 2) / 2 + 0.2, 0, (o.h || 2.9) + 0.2, { hard: true }); break;
+        case 'worldmap': if (on(pl.x, pl.z)) block(a, (o.w || 3.6) / 2 + 0.08, y - (o.h || 2.1) / 2 - 0.08, y + (o.h || 2.1) / 2 + 0.08, { hard: true }); break;
+        case 'fireplace': if (on(pl.x, pl.z, 0.8)) { block(a, (o.w || 2.6) / 2 + 0.22, 0, 1.75, { hard: true }); block(a, (o.w || 2.6) * 0.35 + 0.06, 0, 9, { hard: true }); } break;
         // the film screen rolls down in front of the chimney breast: its case always, the cloth only while a film runs
         case 'screen': if (on(pl.x, pl.z, 0.8)) { block(a, 2.02, 4.78, 9); block(a, 1.98, 1.85, 4.8, { soft: true }); } break;
         case 'beam': {

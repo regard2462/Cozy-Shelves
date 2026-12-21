@@ -100,6 +100,7 @@ export class MobileTier {
       if (c.userData.batch) { for (const k of c.children) this.#addItem(k); continue; }
       this.#addItem(c);
     }
+    for (const k of w.posters?.group.children || []) this.#addItem(k, false, true);
     // the trees: one sphere per tree (its near template's bounds in the tree's matrix), culled here
     this.trees = [];
     this.batches = new Set();
@@ -157,6 +158,7 @@ export class MobileTier {
     if (!this.on || !this.items) return;
     this.items = this.items.filter((it) => !it.shelf);
     for (const k of this.world.shelfGroup?.children || []) this.#addItem(k, false, true);
+    for (const k of this.world.posters?.group.children || []) if (k !== this.world.posters.ghost) this.#addItem(k, false, true);
   }
 
   /** Everything back as 'low' has it. */

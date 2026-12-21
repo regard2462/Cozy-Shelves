@@ -13,6 +13,7 @@ const registry = {
   chess: () => import('./chess/chess-panel.js'),
   watercolor: () => import('./watercolor/watercolor-panel.js'),
   gallery: () => import('./gallery/gallery-panel.js'),
+  posters: () => import('./posters-panel.js'),   // own pictures and covers on the walls (key N)
   basket: () => import('./basket.js'),
   menu: () => import('./menu.js'),
   settings: () => import('./settings.js'),

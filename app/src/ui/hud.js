@@ -128,6 +128,7 @@ export class Hud {
     if (!target || target.type === 'book' || target.type === 'tablebook') return null;
     if (target.type === 'seat') return [SEATS[target.seat?.kind] || SEATS.chair, SIT];
     if (target.type === 'painting') return LOOK.painting;
+    if (target.type === 'poster') return [target.poster.title || { de: 'Bild', en: 'Picture' }, touch ? { de: 'Umhängen', en: 'Move' } : { de: 'Umhängen · F Bearbeiten', en: 'Move · F Edit' }];
     // a lamp: E switches it off when it is on and on when it is off
     if (target.type === 'lamp') return [LAMPS[target.lampKind] || LAMPS.lamp, target.on ? LIGHT_OFF : LIGHT_ON];
     if (target.type !== 'interact') return null;

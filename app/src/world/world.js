@@ -146,6 +146,7 @@ import { SHELF_GLOW, withShelfGlow } from './shelf-light.js';
 import { drawLabel } from './textures.js';
 import { signs, SIGN_DENSITY } from './signs.js';
 import { worldMapProp } from './worldmap-prop.js';
+import { Posters } from './posters.js';
 import { WallFinish } from './walls.js';
 import { Wildlife } from './wildlife.js';
 import { buildFeeder, buildHide } from './feeder.js';
@@ -412,6 +413,7 @@ export class World {
     this.recent = [];
     this.actions = new Actions(this);
     this.cinema = new Cinema(this);
+    this.posters = new Posters(this);    // the reader's own pictures on the walls (posters.js)
     this.walls = new WallFinish(this);   // white, a colour or graffiti on the plaster (walls.js)
     this.audiobooks = new AudiobookShelf(this);   // the audiobook cabinet in the hall, with audiobook folders (audiobook-shelf.js)
     this.sky = new SkyState(this);       // the clock and the weather: time modes, combined and changing weather (sky-state.js)
@@ -538,6 +540,7 @@ export class World {
     this.#buildPlacements(); lap('placements');
     this.cinema.onBuilt();
     this.walls.build(this.layout);   // once: the walls never move
+    if (!this.posters.walls.size) { this.posters.build(this.walls.specs); this.posters.apply(this.settings?.posters); }
     this.#buildShelves(); lap('shelves');
     if (!this.env) this.env = new Environment(this.scene, this.renderer, this.layout);
     else this.env.setLayout(this.layout);
@@ -1473,6 +1476,7 @@ export class World {
     this.resize();
     this.actions.applySettings(this.settings);
     this.walls.apply(this.settings.walls);
+    if (!this.posters.saving && this.settings.posters !== this.posters.from) { this.posters.from = this.settings.posters; this.posters.apply(this.settings.posters); }
     this.lampSwitch.apply(this.settings.lampsOff);   // the lamps switched off by hand (lamp-switch.js)
     this.floors.apply(this.settings.floor);          // the floor of the rooms (floors.js)
   }
@@ -1533,6 +1537,7 @@ export class World {
     this.#disposeRetired();
     this.cinema?.dispose();
     this.walls.dispose();
+    this.posters.dispose();
     this.floors.dispose();
     this.wildlife?.dispose();
     this.fauna?.dispose();

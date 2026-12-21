@@ -162,8 +162,16 @@ export class Actions {
   // ------------------------------------------------------------- looking / hints ----
   update(dt) {
     for (const a of [...this.anims]) { if (a.update(dt)) this.anims.splice(this.anims.indexOf(a), 1); }
+    this.#poster();
     this.rayTimer -= dt;
     if (this.rayTimer <= 0) { this.rayTimer = 0.05; this.#look(); this.#reach(); }
+  }
+  /** A poster in the hand follows the crosshair (posters.js); a bookcase or a pillar in front of the wall is in the way. */
+  #poster() {
+    const w = this.world, po = w.posters;
+    if (!po?.carry) return;
+    this.raycaster.setFromCamera(CENTER, w.camera);
+    po.frame(this.raycaster.ray, (ray, d) => this.occluders.some((b) => !b.containsPoint(ray.origin) && ray.intersectBox(b, _hitPoint) && _hitPoint.distanceTo(ray.origin) < d - 0.06));
   }
   /** A seat further away than SEAT_REACH is aimed at, but out of reach: target.near tells the HUD (crosshair ring). */
   #reach() {
@@ -185,7 +193,7 @@ export class Actions {
    */
   #look() {
     const w = this.world;
-    if (!w.player.enabled || w.player.transition) { this.#setTarget(null); return; }
+    if (!w.player.enabled || w.player.transition || w.posters?.carry) { this.#setTarget(null); return; }
     const rc = this.raycaster;
     rc.setFromCamera(CENTER, w.camera);
     const far = rc.far = w.player.seated ? 2.2 : 3.2;
@@ -267,6 +275,9 @@ export class Actions {
       if (it) { target = { type: 'interact', kind: it.kind, label: it.label, standAt: it.standAt, distance: h.distance }; aim = null; best = h.distance; }
     }
     if (!target && held != null) target = this.target;
+    // a poster the reader hung: also high up on the wall
+    const po = target ? null : w.posters?.pick(ray, wall);
+    if (po) { target = { type: 'poster', poster: po.poster, kind: 'poster:' + po.poster.id, distance: po.distance }; aim = null; }
     // a big thing on a wall (the world map, placement meta.reach) answers from as far as it is looked at
     if (!target && this.farReach) { target = this.#lookFar(ray, wall); aim = this.farHit; }
     this.aimHit = target?.type === 'interact' ? aim : null;
@@ -326,6 +337,12 @@ export class Actions {
    */
   act(key) {
     const t = this.target; const w = this.world;
+    // a poster in the hand: E, a click or a tap hangs it, R turns it by an eighth
+    if (w.posters?.carry && ['E', 'Click', 'R', 'F'].includes(key)) {
+      if (key === 'R') w.posters.eighth(1);
+      else if (key !== 'F' && w.posters.place()) w.opts.onSfx?.('page');
+      return true;
+    }
     if (w.player.seated) {
       if (key === 'Space') { this.stand(); return true; }
       if (key === 'Move') { if (!w.player.seatedReady || w.player.transition || !w.player.enabled) return false; this.stand(); return true; }
@@ -354,6 +371,12 @@ export class Actions {
     }
     // (already seated: a second quick click or E on the chair, before the look ray has let go of it)
     if (t.type === 'seat' && key === 'E') { if (w.player.seated || this.seatDistance(t.seat) > SEAT_REACH) return false; this.sit(t.seat.id); return true; }
+    // a poster: E takes it into the hand again, F opens its card (size, angle, over and under), R the book it belongs to
+    if (t.type === 'poster') {
+      if (key === 'E') { w.posters.lift(t.poster.id); return true; }
+      if (key === 'R' && t.poster.bookId && w.booksById?.[t.poster.bookId]) { w.opts.onInteract?.('bookinfo', { id: t.poster.bookId }); return true; }
+      if (key === 'F' || key === 'R') { w.opts.onInteract?.('posters', { edit: t.poster.id }); return true; }
+    }
     if (t.type === 'painting' && key === 'E') { w.opts.onInteract?.('gallery', { slot: t.slot }); return true; }
     if (t.type === 'lamp' && key === 'E') { this.switchLamp(t); return true; }
     if (t.type === 'interact' && t.kind === 'cat' && key === 'E') { w.cat?.pet(w.camera.position); return true; }

@@ -1,4 +1,5 @@
 // Book info card: shown by the 3D world when the player looks at a book. mount(container, ctx, { id })
+import { addPicture } from '../core/poster-store.js';
 import { h, clear, formatDate, formatDuration } from '../core/dom.js';
 import { tr } from '../core/i18n.js';
 import { coverSrc } from '../core/cover-art.js';
@@ -66,6 +67,10 @@ export async function mount(container, ctx, params = {}) {
         book.borrowed
           ? h('button.btn', { onclick: () => { bus.emit('book:return', { id: book.id }); book.borrowed = false; ctx.toast?.(T('Zurück ins Regal gestellt', 'Returned to the shelf')); render(); } }, '↩ ' + T('Zurück ins Regal', 'Return to shelf'))
           : h('button.btn', { onclick: () => { bus.emit('book:borrow', { id: book.id }); book.borrowed = true; ctx.toast?.(T('In den Korb gelegt', 'Added to the basket')); render(); } }, '🧺 ' + T('In den Korb', 'Add to basket')),
+        coverUrl && ctx.posters ? h('button.btn.ghost', { onclick: async () => {
+          try { const r = await fetch(coverUrl); if (!ctx.posters().take(await addPicture(await r.blob(), { title: book.title, bookId: book.id }))) return; ctx.close(); }
+          catch (e) { console.warn('[bookinfo] poster', e?.message || e); }
+        } }, '🖼 ' + T('Cover an die Wand', 'Cover on the wall')) : null,
         h('button.btn.ghost', { onclick: () => { deptOpen = !deptOpen; render(); } }, '🏷 ' + T('Abteilung ändern', 'Change department')),
         // read or not: the case "Gelesen" (ui/shelves.js)
         readButton(book, async (read) => { const updated = await markRead(book, read); if (updated) Object.assign(book, updated); render(); })),
