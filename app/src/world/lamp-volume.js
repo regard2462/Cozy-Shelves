@@ -43,15 +43,18 @@ const LIGHT = `
 #if defined( STANDARD ) && defined( RE_Direct )
 if ( cozyLampColor.w > 0.5 ) {
   mat3 lvInv = transpose( mat3( viewMatrix ) );
-  vec3 lvWorld = cameraPosition + lvInv * geometryPosition, lvN = lvInv * geometryNormal;
+  vec3 lvWorld = cameraPosition + lvInv * geometryPosition, lvN = lvInv * geometryNormal, lvG = lvInv * nonPerturbedNormal;
   vec3 lvAt = ( lvWorld - ${v3(MIN)} ) / ${v3(SIZE)};
   // (it ends in the garden, a metre before its edge)
   float lvIn = all( greaterThan( lvAt, vec3( 0.0 ) ) ) && all( lessThan( lvAt, vec3( 1.0 ) ) ) ? smoothstep( 0.0, 0.028, 1.0 - lvAt.z ) : 0.0;
   if ( lvIn > 0.0 ) {
     vec3 lvP = texture( cozyLampPos, lvAt.xzy ).rgb, lvM = texture( cozyLampNeg, lvAt.xzy ).rgb;
-    vec3 lvSide = mix( lvM, lvP, step( vec3( 0.0 ), lvN ) );
+    vec3 lvSide = mix( lvM, lvP, step( vec3( 0.0 ), lvG ) );
+    // the surface itself mixes its three ways; the little slopes of its relief (normal map) lean towards or away from
+    // where most light comes from (the squares of the mix lose them: boards and plaster lay there flat)
+    float lvE = max( dot( lvG * lvG, lvSide ) + dot( lvN - lvG, lvP - lvM ), 0.0 );
     // (0.96: the share a surface does not throw back as a highlight)
-    reflectedLight.directDiffuse += cozyLampColor.rgb * ( dot( lvN * lvN, lvSide ) * lvIn * 0.96 ) * BRDF_Lambert( material.diffuseContribution );
+    reflectedLight.directDiffuse += cozyLampColor.rgb * ( lvE * lvIn * 0.96 ) * BRDF_Lambert( material.diffuseContribution );
     if ( material.roughness < 0.8 ) {
       vec3 lvV = lvInv * geometryViewDir;
       for ( int i = 0; i < ${GLINTS}; i ++ ) {

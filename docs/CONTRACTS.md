@@ -485,9 +485,10 @@ allow: { rain, storm, fog, snow }, dayMinutes: 30, place: null }` (`place` = `{ 
 * Die Bäume gehen zwischen 45 und 70 m gleitend in ihre einfachere Form über (`NATURE.uLodNear`, `uLodFar`), jenseits
   von 70 m tauscht `garden.js` die Vorlage.
 * Vom Garten wird nur gezeichnet, was im Blick liegt: Der Boden besteht aus Kacheln (alle heißen `'ground'`, gemeinsame
-  Punkte, je ein eigener Index), Schilf außerhalb des Blicks lässt `reeds.update(camera)` weg. Rasen ab 14 m hat ein
+  Punkte, je ein eigener Index), Schilf außerhalb des Blicks lässt `reeds.update(camera)` weg,
+  ab 45 m hat es die halbe Zahl an Segmenten. Rasen ab 14 m hat ein
   Dreieck je Halm, unter tiefem Schnee entfällt er ganz.
-* Den Schatten des Kaminfeuers zeichnet `environment.js` nur neu, wenn sich in seiner Reichweite etwas geändert hat
+* Die Schatten von Sonne und Kaminfeuer zeichnet `environment.js` nur neu, wenn sich etwas geändert hat, das Schatten wirft
   (`casters.js`, einmal je Sekunde gefragt). Was lebt und sich ständig ein wenig regt, setzt `userData.pose` an seiner
   Gruppe (die Katze: je Haltung eine neue Zahl) und zählt dann als Ganzes.
 * Feuerschale (`firebowl.js`): `world.fireBowl` mit `position`, `level`, `isBurning()`, `toggle()` → bool und
@@ -993,14 +994,15 @@ Prüfergebnisse: `docs/strands/android.md`.
   * höchstens `MOBILE_PIXELS × resolutionScale²` Bildpunkte im Zeichenpuffer (Handy 0,6 Mio., ab 600 dp kurzer
     Bildschirmseite 0,9 Mio.; nie mehr, als die Anzeige hat); ohne Mehrfachabtastung, wenn `'mobile'` beim Start gilt
     (`new World(canvas, { antialias })` aus `main.js`; der Kontext behält es bis zum nächsten Start);
-  * anisotrope Filterung bis 4 (`renderer.capabilities.getMaxAnisotropy` liefert dann 4; Texturen auf der Karte bekommen
+  * anisotrope Filterung bis 4, seit 0.12 in jeder Qualität (`renderer.capabilities.getMaxAnisotropy` liefert dann 4; Texturen auf der Karte bekommen
     den Wert an ihrem Sampler, `World.maxAnisotropy` ist das echte Maximum);
   * das ferne Niveau der Bäume schon ab 25 bis 40 m (`NATURE.uLodNear/uLodFar`, sonst 45 bis 70 m;
     `garden.setQuality(q, { mobile })`), die Zweige der Vögel in den Kronen nur bis 40 m (`birds.js #twigsNear`);
   * `world/depth-first.js` (`World.depthFirst`): Wände, gebündelte Möbel und Regalbücher schreiben zuerst nur ihre Tiefe,
     danach beleuchtet der eigentliche Durchgang nur noch Sichtbares. Nur im Haus. `?depthfirst=0` schaltet es ab (Vergleich).
   * `SoftAO` (`world.js`) zeichnet die Szene nicht mehr selbst: Die Flächenrichtungen kommen aus der Tiefe des Bildes.
-    AO bekommen nur Haus und Terrasse (nach der Lage im Raum), der Garten nicht;
+    AO bekommen nur Haus und Terrasse (nach der Lage im Raum), der Garten nicht. Gerechnet und entrauscht wird in halber
+    Breite und Höhe (`SoftAO.setSize`), `combine` passt das Ergebnis über die Tiefe an die Kanten an;
   * `world/lamp-volume.js` (`World.lampVolume`): das Licht aller stehenden Lampen als Raster (zwei 3D-Texturen, 20 cm),
     neu berechnet, wenn sich eine Lampenstärke ändert. Lampen mit Flackern oder Schatten bleiben echte Lichter. Muss vor
     allem geladen werden, was three.js' Lichtcode kopiert. `?lampvolume=0` schaltet es ab.
