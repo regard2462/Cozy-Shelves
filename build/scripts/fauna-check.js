@@ -45,7 +45,7 @@ module.exports = async ({ page, shot, sleep }) => {
     const w = window.__app.world; w.settings.timeMode = 'fixed'; w.settings.fixedHour = hour; w.settings.weather = weather; w.settings.season = season; w.applySettings(w.settings);
   }, [hour, weather, season]);
   const pose = (x, z, yaw, pitch = 0) => page.evaluate(([x, z, yaw, pitch]) => { const w = window.__app.world; w.player.transition = null; w.player.setPose(x, z, yaw, pitch); }, [x, z, yaw, pitch]);
-  await page.evaluate(() => { const w = window.__app.world; w.clock.getDelta = () => 1 / 60; document.querySelector('#hud')?.style.setProperty('opacity', '0'); });
+  await page.evaluate(() => { const w = window.__app.world; w.frame = function () { this.lastTick = performance.now() - 1000 / 60; Object.getPrototypeOf(this).frame.call(this); }; document.querySelector('#hud')?.style.setProperty('opacity', '0'); });
   await setState(11);
   await pose(0.6, 8.7, Math.PI + 0.15, 0.1);
 

@@ -56,7 +56,7 @@ module.exports = async ({ app, page, shot, sleep }) => {
     w.applySettings({ ...w.settings, weather, ...t, graphics: { ...w.settings.graphics, quality: tier, bloom: true, shadows: true, ssao: tier === 'high', resolutionScale: 1, fov: 72, godrays: true } });
     // a fixed step of time: the same sway of the leaves and drift of the dust in every run
     window.__smDt = 1 / 60;
-    w.clock.getDelta = () => window.__smDt;
+    w.frame = function () { this.lastTick = performance.now() - window.__smDt * 1000; Object.getPrototypeOf(this).frame.call(this); };
     // no vignette: the rays' share is then the same for a direction whichever way the view turns
     w.vignette.uniforms.uStrength.value = 0; w.vignette.uniforms.uWarm.value = 0;
     // the old window shafts and the motes stay out of the measure (the rays' share alone); a frame "without" the rays

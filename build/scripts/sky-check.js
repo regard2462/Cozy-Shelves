@@ -433,7 +433,8 @@ module.exports = async ({ app, page, shot, sleep }) => {
   // ================================================================= shadows ==================================================
   if (want('shadows')) {
     const shadowDay = +process.env.SK_SHADOW_DAY || 10;
-    const sh = await H(async ([newBuild, minutes]) => {
+    const shadowSec = +process.env.SK_SHADOW_SEC || 60;   // (without a graphics card a minute of frames takes most of an hour)
+    const sh = await H(async ([newBuild, minutes, seconds]) => {
       const w = window.__app.world, sk = window.__sk, env = w.env;
       const gl = w.renderer.getContext();
       // the afternoon sun moving fast: a day in 10 minutes (the old build: its 24-minute cycle)
@@ -448,7 +449,7 @@ module.exports = async ({ app, page, shot, sleep }) => {
       // on the terrace, looking down at the lawn in the trees' shadows
       w.player.transition = null; w.player.setPose(-1.5, 9.4, Math.PI + 0.45, -0.38);
       // a still world: the same frame time, the wind's sway and the clouds stopped (only the sun moves)
-      const getDelta = w.clock.getDelta; w.clock.getDelta = () => 1 / 60;
+      w.frame = function () { this.lastTick = performance.now() - 1000 / 60; Object.getPrototypeOf(this).frame.call(this); };
       const T = env.time;
       const stillWind = () => { env.time = T; if (w.sky) { w.sky.mix.wind = 0; w.sky.target.wind = 0; } };
       for (let i = 0; i < 30; i++) { stillWind(); w.frame(); }
@@ -458,7 +459,7 @@ module.exports = async ({ app, page, shot, sleep }) => {
       let prev = null; const diffs = [];
       const r0 = env.shadowRedraws ?? 0, t0 = w.godrays?.trees?.renders ?? 0;
       const sun0 = (env.sunTrue || env.sunDir).clone();
-      for (let i = 0; i < 3600; i++) {
+      for (let i = 0; i < seconds * 60; i++) {
         stillWind();
         w.frame();
         const cur = i % 2 ? a : b;
@@ -466,17 +467,17 @@ module.exports = async ({ app, page, shot, sleep }) => {
         if (prev) { let s = 0; for (let k = 0; k < cur.length; k += 16) s += Math.abs(cur[k + 1] - prev[k + 1]); diffs.push(s / (cur.length / 16)); }
         prev = cur;
       }
-      w.clock.getDelta = getDelta;
+      delete w.frame;
       const sun1 = (env.sunTrue || env.sunDir).clone();
       const sorted = [...diffs].sort((p, q) => p - q), q = (f) => sorted[Math.min(sorted.length - 1, Math.floor(f * sorted.length))];
       // how often the picture changes (the shadows move on), and the largest single step against the change of a whole
       // second: a steady motion moves a little each time (a small share), a jump carries the motion of seconds at once
       const moving = diffs.filter((d) => d > 0.02).length;
-      const perSec = diffs.reduce((p, v) => p + v, 0) / 60, maxStep = sorted[sorted.length - 1];
-      return { dayMinutes: newBuild ? minutes : 24, frames: diffs.length, updatesPerSec: +(moving / 60).toFixed(1), maxStep: +maxStep.toFixed(3), p99Step: +q(0.99).toFixed(3), changePerSec: +perSec.toFixed(3), stepShare: +(maxStep / Math.max(perSec, 1e-6)).toFixed(3), sunDeg: +(sun0.angleTo(sun1) * 180 / Math.PI).toFixed(2), sunRedraws: (env.shadowRedraws ?? 0) - r0, treeRedraws: (w.godrays?.trees?.renders ?? 0) - t0, size: [cw, ch] };
-    }, [newBuild, shadowDay]);
+      const perSec = diffs.reduce((p, v) => p + v, 0) / seconds, maxStep = sorted[sorted.length - 1];
+      return { dayMinutes: newBuild ? minutes : 24, frames: diffs.length, updatesPerSec: +(moving / seconds).toFixed(1), maxStep: +maxStep.toFixed(3), p99Step: +q(0.99).toFixed(3), changePerSec: +perSec.toFixed(3), stepShare: +(maxStep / Math.max(perSec, 1e-6)).toFixed(3), sunDeg: +(sun0.angleTo(sun1) * 180 / Math.PI).toFixed(2), sunRedraws: (env.shadowRedraws ?? 0) - r0, treeRedraws: (w.godrays?.trees?.renders ?? 0) - t0, size: [cw, ch] };
+    }, [newBuild, shadowDay, shadowSec]);
     console.log('SHADOWS ' + JSON.stringify(sh));
-    if (newBuild) check(`the trees' shadows move smoothly while the sun goes on (a day of ${sh.dayMinutes} minutes, 60 s at 60 frames): at least 8 small steps a second, none larger than half a second's motion (no jumps)`, sh.updatesPerSec >= 8 && sh.stepShare <= 0.5 && sh.sunDeg > 3, sh);
+    if (newBuild) check(`the trees' shadows move smoothly while the sun goes on (a day of ${sh.dayMinutes} minutes, ${shadowSec} s at 60 frames): at least 8 small steps a second, none larger than half a second's motion (no jumps)`, sh.updatesPerSec >= 8 && sh.stepShare <= 0.5 && sh.sunDeg > shadowSec / 20, sh);
   }
 
   // ================================================================= live =====================================================
@@ -539,7 +540,7 @@ module.exports = async ({ app, page, shot, sleep }) => {
       };
       const mean = (a) => Math.round(a.reduce((x, y) => x + y, 0) / a.length);
       const stat = (a) => { const s = a.filter((v) => v != null).sort((x, y) => x - y); return { med: +s[Math.floor(s.length / 2)].toFixed(3), p95: +s[Math.floor(s.length * 0.95)].toFixed(3), max: +s[s.length - 1].toFixed(3), over33: s.filter((v) => v > 33).length }; };
-      const getDelta = w.clock.getDelta; w.clock.getDelta = () => 1 / 60;
+      w.frame = function () { this.lastTick = performance.now() - 1000 / 60; Object.getPrototypeOf(this).frame.call(this); };
       const out = { size: [gl.drawingBufferWidth, gl.drawingBufferHeight], views: {} };
       for (const [name, x, z, yaw, pitch] of [['terrace', 0.6, 8.7, Math.PI + 0.15, 0.0], ['hall', 0.3, 2.2, Math.PI, 0.05], ['lawn', -2, 20, Math.PI + 0.6, 0.0]]) {
         const res = {};
@@ -554,7 +555,7 @@ module.exports = async ({ app, page, shot, sleep }) => {
         }
         out.views[name] = res;
       }
-      w.clock.getDelta = getDelta;
+      delete w.frame;
       if (emu) w.resize();
       return out;
     }, process.env.PERF_EMU ? process.env.PERF_EMU.split('x').map(Number) : null);

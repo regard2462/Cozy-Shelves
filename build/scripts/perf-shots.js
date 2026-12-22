@@ -31,7 +31,7 @@ module.exports = async ({ app, page, sleep }) => {
     const w = window.__app.world;
     w.stop(); window.__app.closeAllPanels(); document.querySelector('#hud')?.style.setProperty('opacity', '0');
     // time stands still: the clocks of the world at one moment, the wall clock at one time of day
-    w.clock.getDelta = () => 0;
+    w.frame = function () { this.lastTick = performance.now() - 0; Object.getPrototypeOf(this).frame.call(this); };
     const D = Date;
     window.Date = class extends D { constructor(...a) { super(...(a.length ? a : [1700000000000])); } static now() { return D.now(); } };
     w.fauna?.setEnabled(false); w.wildlife?.setEnabled(false); w.cat?.setEnabled(false);

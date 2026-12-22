@@ -400,7 +400,11 @@ export class Environment {
     this.sunShadowTimer -= dt;
     at.frames++;
     if (at.pending) { at.pending = false; this.#redraw(); return; }
-    const allowed = clamp(texel * Math.max(0.12, d.y) ** 2 / 8, 0.00012, 0.002);
+    let allowed = clamp(texel * Math.max(0.12, d.y) ** 2 / 8, 0.00012, 0.002);
+    // where a day passes in minutes one sees the shadows wander: at least eight steps a second, so that they glide
+    const speed = dt > 0 && at.was ? at.was.distanceTo(d) / dt : 0;
+    (at.was ||= new THREE.Vector3()).copy(d);
+    if (speed > 0.001) allowed = Math.min(allowed, speed / 12);
     const moved = at.dir.angleTo(d) > allowed;
     // once a second: has anything that throws a shadow moved (the cat, the door, a book)? by moonlight nobody would see it
     let stirred = false;
