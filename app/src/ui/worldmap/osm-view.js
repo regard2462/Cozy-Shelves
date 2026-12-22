@@ -27,7 +27,7 @@ import L from 'leaflet';
 import { project, unproject } from './data.js';
 import { LabelLayer } from './map-labels.js';
 import { MODES, fillOf, fillOpacity } from './map-style.js';
-import { VectorLayer } from './vector-layer.js';
+import { VectorLayer, loadLibrary } from './vector-layer.js';
 import { currentTheme } from '../../core/theme.js';
 import { i18n } from '../../core/i18n.js';
 
@@ -88,6 +88,7 @@ export class OsmView {
     map.on('zoomend', () => { if (this.selected?.country && !this.selected.city) this.setSelected(this.selected); });
     this.fit(false);
     this.#zoomed();
+    if (this.#useVector()) loadLibrary().catch(() => { /* the layer says so when it is needed */ });
   }
 
   get zoom() { return this.map.getZoom(); }

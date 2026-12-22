@@ -1,7 +1,7 @@
 // The detailed world map (from zoom 7.5 on) drawn from vector tiles: MapLibre as a layer in Leaflet's map (osm-view.js).
 // Lines and names are drawn anew at every zoom, so they stay sharp where the picture tiles got blurred between two
 // levels; the names are in the language of the interface, and the dark theme has colours of its own (vector-style.js).
-//   MapLibre (about 1.5 MB with its worker) is loaded when somebody zooms in for the first time. It draws only; the
+//   MapLibre (about 1.5 MB with its worker) is loaded with the first world map of a session. It draws only; the
 // mouse, the keys, touch and the controller stay with Leaflet, and MapLibre's camera follows Leaflet's view.
 //   It needs WebGL 2 and the connection to tiles.openfreemap.org. Where one of them is missing the layer says so once
 // (onFail) and osm-view.js shows OpenStreetMap's picture tiles instead.
@@ -11,6 +11,10 @@ import { vectorStyle, VECTOR_ATTRIBUTION } from './vector-style.js';
 const PAD = 0.12;            // drawn beyond each edge of the map (share of its size), so a drag shows no bare edge
 const PATIENCE = 12000;      // ms without a single tile until the picture tiles take over
 const WORKER = new URL('./dist/map-worker.js', document.baseURI).href;
+
+let library = null;
+/** MapLibre, loaded once (osm-view.js asks for it ahead, when the panel opens: the first streets wait less). */
+export const loadLibrary = () => (library ||= import('maplibre-gl').then((lib) => { lib.setWorkerUrl(WORKER); lib.setWorkerCount(2); lib.prewarm(); return lib; }, (e) => { library = null; throw e; }));
 
 export const VectorLayer = L.Layer.extend({
   // opts: { theme, lang, onReady(), onFail(reason) }
@@ -34,10 +38,8 @@ export const VectorLayer = L.Layer.extend({
   async _start(el) {
     const gone = () => this._el !== el;
     this._timer = setTimeout(() => { if (!this.ready) this._fail('no tile in time'); }, PATIENCE);
-    const lib = await import('maplibre-gl');
+    const lib = await loadLibrary();
     if (gone()) return;
-    lib.setWorkerUrl(WORKER);
-    lib.setWorkerCount(2);
     const gl = this._gl = new lib.Map({
       container: el, style: vectorStyle(this.options.theme, this.options.lang), ...this._camera(),
       interactive: false, attributionControl: false, renderWorldCopies: true, fadeDuration: 150, maxZoom: 20,

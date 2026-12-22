@@ -669,7 +669,7 @@ bevor `migrateSettings` läuft.
 * Detailkarte aus Vektorkacheln (0.12): ab Zoom 7 (`VECTOR_FROM`) legt `osm-view.js` die Leaflet-Ebene
   `vector-layer.js` (`VectorLayer`, `div.wm-vector` im `tilePane`) an. MapLibre GL zeichnet nur; Maus, Tasten und Touch
   bleiben bei Leaflet, die Kamera folgt (`jumpTo` mit Zoom minus 1, weil MapLibre mit Kacheln von 512 px zählt).
-  MapLibre wird erst dann geladen (dynamischer Import, Worker `dist/map-worker.js`). `vector-style.js`
+  MapLibre wird mit der ersten Weltkarte geladen (`loadLibrary()`, dynamischer Import, Worker `dist/map-worker.js`). `vector-style.js`
   `vectorStyle(theme, lang)` macht den Stil (Schema OpenMapTiles, Quelle `https://tiles.openfreemap.org/planet`,
   Schrift ebenda). `opts.detail`/`setDetail('vector' | 'image')`, gemerkt in `localStorage` `lesesaal.worldmapDetail`,
   Knopf `.wm-zdetail`. Mit der Vektorkarte haben die Bildkacheln `maxZoom` 7 (nur unter dem Atlas). Scheitert sie
