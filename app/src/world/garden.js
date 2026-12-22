@@ -115,6 +115,38 @@ function groundGeometry(trees) {
   return { geometry: g, heightField: { texture: tex, x0: FINE.x0 - st / 2, z0: FINE.z0 - st / 2, w: nx * st, d: nz * st, sample, meshAt } };
 }
 const SPILL = { value: new THREE.Color(0, 0, 0) };   // the rooms' light falling out through the glass at night
+/** A clump of grass (grassClumpGeometry) with every blade as one triangle, over the same vertices. */
+function farBlades(g, segs) {
+  const f = new THREE.BufferGeometry(), idx = [], per = (segs + 1) * 2;
+  for (const k in g.attributes) f.setAttribute(k, g.attributes[k]);
+  for (let i = 0; i < g.attributes.position.count; i += per) idx.push(i, i + 1, i + segs * 2);
+  f.setIndex(idx); f.boundingSphere = g.boundingSphere;
+  return f;
+}
+
+/** The triangles of a geometry sorted into square tiles (metres; beyond 60 m from the house one tile a side), each a
+ *  geometry of its own index over the same vertices. */
+function tilesOf(g, size) {
+  const pos = g.attributes.position.array, idx = g.index.array, map = new Map(), out = [];
+  const cell = (v) => Math.floor(clamp(v, -60, 60) / size);
+  for (let i = 0; i < idx.length; i += 3) {
+    const a = idx[i] * 3, b = idx[i + 1] * 3, c = idx[i + 2] * 3;
+    const key = cell((pos[a] + pos[b] + pos[c]) / 3) * 64 + cell((pos[a + 2] + pos[b + 2] + pos[c + 2]) / 3);
+    let l = map.get(key); if (!l) map.set(key, l = []);
+    l.push(idx[i], idx[i + 1], idx[i + 2]);
+  }
+  for (const l of map.values()) {
+    const t = new THREE.BufferGeometry();
+    for (const k in g.attributes) t.setAttribute(k, g.attributes[k]);
+    t.setIndex(l);
+    const box = new THREE.Box3(), v = new THREE.Vector3();
+    for (const i of l) box.expandByPoint(v.fromArray(pos, i * 3));
+    t.boundingBox = box; t.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
+    out.push(t);
+  }
+  return out;
+}
+
 function groundMaterial() {
   const lawn = lawnTexture(), noise = noiseTexture();
   return natureMaterial('ground', { color: 0xffffff, roughness: 0.96, fog: false }, {
@@ -367,11 +399,14 @@ export function makeGarden() {
   lap('trees');
   // --- the ground -----------------------------------------------------------------------------------------
   const { geometry: groundGeo, heightField } = groundGeometry(trees);
-  const ground = new THREE.Mesh(groundGeo, groundMaterial());
-  // (not in the AO pass: the trees are not in it either, so the darkening at the far hills' edge against the sky lay
-  // across the trees in front of them as a grey band, plainly in fog)
-  ground.receiveShadow = true; ground.name = 'ground'; ground.userData.noAO = true;
-  group.add(outdoor(ground, 11));
+  // in tiles that share one set of vertices: behind the eye, or beside the window one looks through, none is drawn (as one
+  // mesh its hundred thousand triangles went through the graphics card whichever way one looked)
+  const groundMat = groundMaterial();
+  for (const g of tilesOf(groundGeo, 24)) {
+    const ground = new THREE.Mesh(g, groundMat);
+    ground.receiveShadow = true; ground.name = 'ground'; ground.userData.noAO = true;
+    group.add(outdoor(ground, 11));
+  }
   // where things stand on the ground: exactly on its triangles inside the fine part of the grid (and quicker to ask)
   const hf = heightField, onGround = (x, z) => (x > hf.x0 && x < hf.x0 + hf.w && z > hf.z0 && z < hf.z0 + hf.d ? hf.meshAt(x, z) : terrainHeight(x, z));
 
@@ -413,6 +448,8 @@ export function makeGarden() {
   }
   function nearRegion(x, z) { const b = 14; if (x < RB[0] - b || x > RB[1] + b || z > RB[3] + b) return false; for (let k = 0, j = REGION.length - 1; k < REGION.length; j = k++) { const [ax, az] = REGION[j], [cx, cz] = REGION[k]; const ex = cx - ax, ez = cz - az, l2 = ex * ex + ez * ez || 1e-9, t = clamp(((x - ax) * ex + (z - az) * ez) / l2, 0, 1); if ((ax + ex * t - x) ** 2 + (az + ez * t - z) ** 2 < b * b) return true; } return false; }
   const grassGeo = grassClumpGeometry({ blades: 6, h: 0.2, spread: 0.085, width: 0.013, bend: 0.45, seed: 5, segs: 2 });
+  // from 14 m on a blade is a pixel wide: one triangle instead of four (the same blades: the same seed)
+  const grassFar = farBlades(grassGeo, 2), grassTip = Math.max(...grassGeo.attributes.aTipH.array);
   const chunked = (list, CH, make) => {
     const map = new Map();
     for (const c of list) { const k = Math.floor(c[0] / CH) + ':' + Math.floor(c[1] / CH); if (!map.has(k)) map.set(k, []); map.get(k).push(c); }
@@ -765,7 +802,12 @@ export function makeGarden() {
         lodTimer -= dt;
         if (lodTimer <= 0) { lodTimer = 0.25; updateLod(cx, cz); }
         const cull = (list, far, on) => { for (const m of list) { const b = m.boundingSphere; m.visible = on && Math.hypot(b.center.x - cx, b.center.z - cz) - b.radius < far; } };
-        cull(grassChunks, grassU.uFadeFar.value, grassShare > 0);
+        // (in deep snow no blade looks out: the shader folded up every one of the 26,000 clumps, frame by frame)
+        cull(grassChunks, grassU.uFadeFar.value, grassShare > 0 && NATURE.uSnow.value * grassU.uSnowDepth.value + 0.004 < grassTip);
+        for (const m of grassChunks) if (m.visible) {
+          const b = m.boundingSphere, d = Math.hypot(b.center.x - cx, b.center.z - cz) - b.radius;
+          m.geometry = d > (m.geometry === grassFar ? 13.5 : 14) ? grassFar : grassGeo;
+        }
         reeds.update(camera);
       }
       lilies.update(dt);

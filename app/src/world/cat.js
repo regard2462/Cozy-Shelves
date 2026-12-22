@@ -391,7 +391,10 @@ export class Cat {
   }
 
   // ------------------------------------------------------------------ behaviour ----
-  #enter(state) { this.state = state; this.stateT = 0; this.replanT = 0; }
+  #enter(state) {
+    this.state = state; this.stateT = 0; this.replanT = 0;
+    this.group.userData.pose = (this.group.userData.pose || 0) + 1;   // (the fire's shadow is drawn anew: environment.js)
+  }
 
   /** Pick another reachable seat. */
   #wander(exclude = -1) {

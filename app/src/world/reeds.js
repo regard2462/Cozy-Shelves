@@ -180,7 +180,7 @@ function placeClumps(pads) {
  * The reeds: { group, clumps, meshes ({ mesh } each), update(camera), setQuality(q) }. `pads`: the lily pads (they keep
  * the reeds off). One instanced mesh per kind and variant and one more for each reed variant's far clumps: update()
  * hands every clump to its near or its far mesh by the distance (from 25 m on, where the shader has drawn every leaf
- * back, both look the same) and leaves out those beyond 95 m.
+ * back, both look the same) and leaves out those beyond 95 m and those out of view.
  */
 export function makeReeds(pads = []) {
   const clumps = placeClumps(pads);
@@ -222,16 +222,21 @@ export function makeReeds(pads = []) {
     if (n) mesh.computeBoundingSphere();
   };
   let share = 1;
+  const view = new THREE.Frustum(), proj = new THREE.Matrix4(), ball = new THREE.Sphere(new THREE.Vector3(), 2.6);
   return {
     group, clumps, meshes,
     update(camera) {
       const cx = camera.position.x, cz = camera.position.z;
+      camera.updateMatrixWorld();
+      view.setFromProjectionMatrix(proj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
       for (const s of sets) {
         let changed = false;
         for (let i = 0; i < s.list.length; i++) {
           const c = s.list[i], d = Math.hypot(c.x - cx, c.z - cz), was = s.state[i];
           // (half a metre between the two ways, so that a clump does not swap back and forth)
-          const now = (share < 1 && i % 2) || d > 95 ? 0 : s.far && d > (was === 1 ? 25.5 : 25) ? 2 : 1;
+          // (out of view: not drawn; the sphere is wider than the clump, which has a place again before it comes into view)
+          ball.center.set(c.x, c.y + 1, c.z);
+          const now = (share < 1 && i % 2) || d > 95 || !view.intersectsSphere(ball) ? 0 : s.far && d > (was === 1 ? 25.5 : 25) ? 2 : 1;
           if (now !== was) { s.state[i] = now; changed = true; }
         }
         if (!changed) continue;
