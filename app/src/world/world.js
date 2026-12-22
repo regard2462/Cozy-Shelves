@@ -28,15 +28,8 @@ class ScenePass extends RenderPass {
     try { super.render(renderer, writeBuffer, readBuffer, ...rest); } finally { this.clear = true; renderer.autoClear = auto; }
   }
 }
-/** What a program of an override material depends on besides the material: the kind of object (SoftAO's normal pass). */
-const kindOf = (o) => (o.isBatchedMesh ? 8 : 0) + (o.isSkinnedMesh ? 4 : 0) + (o.isInstancedMesh ? (o.instanceColor ? 2 : 1) : 0);
-/** three's order of the opaque things (painterSortStable) with the kind of object before the material. */
-function byKind(a, b) {
-  return (a.groupOrder - b.groupOrder) || (a.renderOrder - b.renderOrder) || (kindOf(a.object) - kindOf(b.object))
-    || (a.material.id - b.material.id) || ((a.materialVariant || 0) - (b.materialVariant || 0)) || (a.z - b.z) || (a.id - b.id);
-}
-/** Ambient occlusion. Transparent things (glass, the projector beam, fire, contact shadows, the film
- *  picture) are left out of its depth/normal pass, so they neither cast AO nor block it. Full resolution:
+/** Ambient occlusion. It reads the depth the scene has written: transparent things (glass, the projector
+ *  beam, fire, contact shadows, the film picture) write none, so they neither cast AO nor block it. Full resolution:
  *  at half resolution the noise of the sampling pattern showed as grain on the plaster.
  *  The AO is one number per pixel: its buffer and the denoised one hold one channel (half float, the same values the
  *  four-channel buffers held; the denoise reads 25 of them per pixel), and the picture is darkened by one pass that
@@ -65,14 +58,48 @@ class SoftAO extends GTAOPass {
       blending: THREE.NoBlending, depthTest: false, depthWrite: false,
     }));
   }
-  _overrideVisibility() {
-    const cache = this._visibilityCache;
-    this.scene.traverse((o) => {
-      if (!o.visible) return;
-      const m = o.material;
-      const transparent = !!m && (Array.isArray(m) ? m.every((x) => x.transparent) : m.transparent);
-      if (o.isPoints || o.isLine || o.isLine2 || o.isSprite || transparent || o.userData.noAO) { o.visible = false; cache.push(o); }
-    });
+  /** Which way every surface faces, worked out from the depth the scene has just written (`depth`), in one pass over the
+   *  screen. three draws the whole scene a second time for it, with a material that shows normals: at 'high' every
+   *  thing of the house went through the graphics card twice for a little darkening in the corners. */
+  useSceneDepth(depth) {
+    const old = this.normalRenderTarget;
+    this.normalRenderTarget = new THREE.WebGLRenderTarget(old.width, old.height, { type: THREE.HalfFloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: false });
+    this.setGBuffer(depth, this.normalRenderTarget.texture);
+    this.depthRenderMaterial.uniforms.tDepth.value = depth;
+    old.depthTexture?.dispose(); old.dispose();
+    this.faces ||= new FullScreenQuad(new THREE.ShaderMaterial({
+      uniforms: { tDepth: { value: null }, uInv: { value: new THREE.Matrix4() }, uCam: { value: new THREE.Matrix4() } },
+      vertexShader: fsVert,
+      // the neighbours on the side where the depth goes on evenly: across an edge the normal would lie between two things
+      fragmentShader: `uniform highp sampler2D tDepth; uniform mat4 uInv; uniform mat4 uCam; varying vec2 vUv;
+ivec2 last; vec2 size;
+float at(ivec2 p) { return texelFetch(tDepth, clamp(p, ivec2(0), last), 0).x; }
+vec3 eye(ivec2 p, float d) { vec4 v = uInv * vec4((vec2(p) + 0.5) / size * 2.0 - 1.0, d * 2.0 - 1.0, 1.0); return v.xyz / v.w; }
+void main() {
+  ivec2 s = textureSize(tDepth, 0), p = ivec2(gl_FragCoord.xy), x = ivec2(1, 0), y = ivec2(0, 1);
+  size = vec2(s); last = s - 1;
+  float c = at(p);
+  vec3 e = eye(p, c), w = (uCam * vec4(e, 1.0)).xyz;
+  // the house and its terrace; the garden goes without (leaves in the wind would flicker)
+  bool home = c < 1.0 && w.z < ${HOUSE.deck.z1.toFixed(2)} && w.z > ${(HOUSE.back + 0.1).toFixed(2)} && abs(w.x) < (w.z > ${HALL.z0.toFixed(2)} ? ${HOUSE.hallX.toFixed(2)} : ${HOUSE.roomX.toFixed(2)}) && w.y > -0.1 && w.y < (w.z > ${HOUSE.front.toFixed(2)} ? 1.3 : 5.6);
+  if (!home) { gl_FragColor = vec4(0.5, 0.5, 1.0, 0.0); return; }
+  float l = at(p - x), r = at(p + x), b = at(p - y), t = at(p + y);
+  float dl = abs(2.0 * l - at(p - 2 * x) - c), dr = abs(2.0 * r - at(p + 2 * x) - c);
+  float db = abs(2.0 * b - at(p - 2 * y) - c), dt = abs(2.0 * t - at(p + 2 * y) - c);
+  vec3 dx = dl < dr ? e - eye(p - x, l) : eye(p + x, r) - e, dy = db < dt ? e - eye(p - y, b) : eye(p + y, t) - e;
+  gl_FragColor = vec4(normalize(cross(dx, dy)) * 0.5 + 0.5, 1.0);
+}`,
+      blending: THREE.NoBlending, depthTest: false, depthWrite: false,
+    }));
+    this.faces.material.uniforms.tDepth.value = depth;
+    // where there is to be none (alpha 0) neither the AO nor its denoise is worked out (a return: after a discard some
+    // drivers work the pixel out to the end all the same)
+    const start = 'float depth = getDepth(vUv.xy);';
+    for (const m of [this.gtaoMaterial, this.pdMaterial]) {
+      if (!m.fragmentShader.includes(start)) throw new Error('SoftAO: three has another AO shader');
+      if (!m.fragmentShader.includes('no AO here')) m.fragmentShader = m.fragmentShader.replace(start, 'if (textureLod(tNormal, vUv, 0.0).a < 0.5) { gl_FragColor = vec4(1.0); return; }   // no AO here\n' + start);
+      m.needsUpdate = true;
+    }
   }
   /** three's _generateNoise with a seeded source (GTAOPass.js). */
   #seededNoise(size) {
@@ -87,16 +114,11 @@ class SoftAO extends GTAOPass {
     t.wrapS = t.wrapT = THREE.RepeatWrapping; t.needsUpdate = true;
     return t;
   }
-  /** The normal pass draws every opaque thing with one material, whose program three looks up again (its parameters
-   *  and key computed anew) whenever the kind of object changes: plain, instanced, instanced with colours, batched. In
-   *  three's order (by the things' own materials) the kinds alternate some thirty times a frame; grouped by kind first
-   *  they change three or four times. The depth test decides what is seen, so the order leaves the normals and the depth
-   *  as they were. */
-  _renderOverride(renderer, ...args) {
-    renderer.setOpaqueSort(byKind);
-    try { super._renderOverride(renderer, ...args); } finally { renderer.setOpaqueSort(null); }
-  }
   render(renderer, writeBuffer, readBuffer, ...rest) {
+    this.faces.material.uniforms.uInv.value.copy(this.camera.projectionMatrixInverse);
+    this.faces.material.uniforms.uCam.value.copy(this.camera.matrixWorld);
+    renderer.setRenderTarget(this.normalRenderTarget);
+    this.faces.render(renderer);
     super.render(renderer, writeBuffer, readBuffer, ...rest);
     if (this.output !== GTAOPass.OUTPUT.Off) return;
     const u = this.combine.material.uniforms;
@@ -104,7 +126,7 @@ class SoftAO extends GTAOPass {
     renderer.setRenderTarget(this.renderToScreen ? null : writeBuffer);
     this.combine.render(renderer);
   }
-  dispose() { super.dispose(); this.combine.dispose(); }
+  dispose() { super.dispose(); this.combine.dispose(); this.faces?.dispose(); }
 }
 
 /** three's bloom without its last pass: the bright, blurred mips are composited into `texture`, and the output pass
@@ -487,6 +509,7 @@ export class World {
     // god rays (godrays.js): the light of the sun in the air, marched before bloom and added in the output pass
     this.godrays = new GodRays(this);
     this.godrays.attach(this.composer, this.renderPass, this.bloom, this.output);
+    this.ao.useSceneDepth(this.composer.renderTarget1.depthTexture);   // (made by the line above)
     mergeBloom(this.output);
     this.style = mergeStyle(this.output, this.vignette.uniforms);   // the comic's lines and colours, the camera's grain (styles.js)
     if (LOOK.realistic) {
@@ -500,18 +523,18 @@ export class World {
     const c = this.composer;
     // (the passes swap the buffers as they go; every frame starts the same way)
     c.readBuffer = c.renderTarget1; c.writeBuffer = c.renderTarget2;
-    // the scene's depth is resolved out of the multisampled buffer only for the rays, its one reader (godrays.js): at
-    // night, in rain or with the rays off that copy (a shader pass under ANGLE, 0.17 ms at 2560 × 1440) is left out
-    c.renderTarget1.resolveDepthBuffer = this.godrays.active || LOOK.cartoon;
+    // the scene's depth is resolved out of the multisampled buffer only for its readers, the rays (godrays.js) and the
+    // AO: with both off that copy (a shader pass under ANGLE, 0.17 ms at 2560 × 1440) is left out
+    c.renderTarget1.resolveDepthBuffer = this.godrays.active || this.ao.enabled || LOOK.cartoon;
     this.style?.update(this);
     const u = this.output.uniforms;
     u.tBloom.value = this.bloom.enabled ? this.bloom.texture : null; u.uBloomOn.value = this.bloom.enabled ? 1 : 0;
     c.render(dt);
   }
-  /** The program of the AO's combine pass: compiled with the rest. */
+  /** The programs of the AO's own passes: compiled with the rest. */
   #warmPost() {
     const r = this.renderer, prev = r.getRenderTarget();
-    try { r.setRenderTarget(this.composer.renderTarget2); const q = this.ao.combine; if (q?._mesh) r.compile(q._mesh, this.camera); }
+    try { r.setRenderTarget(this.composer.renderTarget2); for (const q of [this.ao.combine, this.ao.faces]) if (q?._mesh) r.compile(q._mesh, this.camera); }
     catch {} finally { r.setRenderTarget(prev); }
   }
   resize() {
@@ -759,9 +782,6 @@ export class World {
       r.compileAsync?.(this.scene, this.camera)?.catch?.(() => {});
       this.godrays.warmUp(this.composer.renderTarget1);
       this.#warmPost();
-      // the AO pass draws everything again with its own material, one program for plain, instanced and instanced coloured
-      // meshes: those now as well (the books seen through the glass from the garden compiled one on the way back)
-      if (this.ao.enabled) r.compileAsync?.(this.#aoWarmUp(), this.camera, this.scene)?.catch?.(() => {});
     } catch {} finally { r.setRenderTarget(prev); }
     this.#warmShadows();
   }
@@ -802,14 +822,6 @@ export class World {
       sun.position.copy(pos); sun.target.position.copy(tgt); sun.updateMatrixWorld(); sun.target.updateMatrixWorld();
       sun.shadow.needsUpdate = true;
     }
-  }
-  #aoWarmUp() {
-    if (this._aoWarm) return this._aoWarm;
-    const g = new THREE.Group(), geo = new THREE.BoxGeometry(0.01, 0.01, 0.01), m = this.ao.normalMaterial;
-    const plain = new THREE.InstancedMesh(geo, m, 1), coloured = new THREE.InstancedMesh(geo, m, 1);
-    coloured.setColorAt(0, new THREE.Color());
-    g.add(new THREE.Mesh(geo, m), plain, coloured);
-    return (this._aoWarm = g);
   }
 
   /** Switch the book room to another department: only when the room shows one department at a time (a library too
