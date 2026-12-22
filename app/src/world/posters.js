@@ -6,14 +6,17 @@
 //   in hand    pick up (carry): the poster follows the crosshair along the walls as a preview, tinted red where it
 //              cannot hang (a door, a window, the chimney); scale(), rotate(), place(), cancel()
 //   aimed at   pick(ray) for the look ray (world-actions.js): the sheet on top answers
+//   bare wall  bareSpot(ray): a free piece of wall close in front, where a poster could go (the hint "Leere Wand")
 import * as THREE from 'three';
-import { cleanPosters, layersOf, covers, fitTo, hangs, resize, turn, nextEighth, MAX_POSTERS } from '../core/poster-math.js';
+import { cleanPosters, layersOf, covers, fitTo, hangs, bare, resize, turn, nextEighth, MAX_POSTERS } from '../core/poster-math.js';
 import { picture, drawPicture } from '../core/poster-store.js';
 
 const OFF = 0.007, SHEET = 0.0015;        // metres off the plaster (the wall finish lies at 4 mm), and per sheet below
 const REACH = 7, CARRY = 16;              // how far a hung one is aimed at, how far one in the hand reaches
 // how fine a picture is drawn on its sheet; a phone keeps to less
 const PX_PER_M = 1000, PX_MIN = 256, PX_MAX = 1800, PHONE = 0.62;
+// a bare piece of wall is one with room for a sheet of this size, looked at from this near
+const BARE = { w: 0.45, ratio: 1.4, rot: 0 }, BARE_REACH = 2.4;
 const geo = new THREE.PlaneGeometry(1, 1);
 const UP = new THREE.Vector3(0, 1, 0), basis = new THREE.Matrix4(), spin = new THREE.Quaternion(), Z = new THREE.Vector3(0, 0, 1);
 const newId = () => 'w' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -143,6 +146,19 @@ export class Posters {
       if (p.wall === hit.wall.spec.id && covers(p, hit.u, hit.y) && this.meshes.get(p.id)?.material.map) return { poster: p, distance: hit.distance - 0.01 };
     }
     return null;
+  }
+  /** Is there a bare piece of wall under the crosshair, close in front and nearer than `far`? `taken`: boxes of what else
+   *  hangs there (signs, pictures, lamps). */
+  bareSpot(ray, far, taken) {
+    if (this.carry || this.list.length >= MAX_POSTERS) return null;
+    const hit = this.#meet(ray, Math.min(BARE_REACH, far + 0.03));
+    if (!hit) return null;
+    const w = hit.wall, p = fitTo({ ...BARE, wall: w.spec.id, u: hit.u, y: hit.y }, w.spec);
+    // (the crosshair must lie on the sheet itself: not on the panelling below or the cornice above)
+    if (!covers(p, hit.u, hit.y) || !bare(p, w.spec, this.list)) return null;
+    const box = (this._box ||= new THREE.Box3()).makeEmpty(), q = this._q;
+    for (const s of [-1, 1]) for (const d of [0, 0.3]) { q.copy(w.origin).addScaledVector(w.right, p.u + s * p.w / 2).addScaledVector(w.normal, d); q.y = p.y + s * p.w * p.ratio / 2; box.expandByPoint(q); }
+    return taken.some((b) => b && b.intersectsBox(box)) ? null : { wall: w.spec.id, u: p.u, y: p.y, distance: hit.distance };
   }
 
   // ------------------------------------------------------------- in the hand ----

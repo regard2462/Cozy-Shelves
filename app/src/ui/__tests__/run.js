@@ -128,6 +128,11 @@ globalThis.document = globalThis.document || { documentElement: {} };
     assert.strictEqual(M.restack(list, 'far', 1), list); assert.deepStrictEqual(M.canRestack(list, 'a'), { up: true, down: false });
     assert.deepStrictEqual([...M.layersOf(list).values()], [0, 0, 1, 2]);
   });
+  await test('a bare wall: no poster, no lamp, no furniture and no door where the sheet would hang', () => {
+    const wall = { len: 10, y0: 1, y1: 4, parts: [{ u0: 0, u1: 6, y0: 1, y1: 4 }], blocks: [{ u0: 3, u1: 3.4, y0: 1.8, y1: 2.2 }] }, sheet = (u) => poster('n', u, { w: 0.45, ratio: 1.4 });
+    assert(M.bare(sheet(1), wall, [])); assert(!M.bare(sheet(3), wall, []), 'a lamp'); assert(!M.bare(sheet(6.1), wall, []), 'a window');
+    assert(!M.bare(sheet(1), wall, [poster('a', 1.5)]), 'a poster'); assert(M.bare(sheet(1), wall, [poster('a', 2.5), poster('b', 1, { wall: 'other' })]));
+  });
   await test('what the settings hold is checked', () => {
     assert.deepStrictEqual(M.cleanPosters('x'), []);
     assert.strictEqual(M.cleanPosters([poster('a', 1), poster('a', 2), poster('b', NaN), null, poster('c', 1, { w: 99, rot: 725 })]).map((p) => `${p.id} ${p.w} ${p.rot}`).join(), 'a 1 0,c 4 5');

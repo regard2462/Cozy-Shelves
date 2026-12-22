@@ -602,7 +602,8 @@ das Netz mit `build/chess-net/`.
 ## Grafikstil, Wände, Schriften, 3D-Schach (ab 0.11)
 * `settings.graphics.style`: `classic`, `cartoon`, `realistic`; `graphics.quality` kennt zusätzlich `auto`.
 * `settings.posters`: Liste der Bilder an den Wänden (`core/poster-math.js`, `world/posters.js`, Panel `posters`), die Bilddaten
-  liegen in `core/poster-store.js`. Panel `browse`: Stöbern (`ui/browse.js`).
+  liegen in `core/poster-store.js`. Leere Wand (0.12): Ziel `{ type: 'wall' }` nach 0,5 s Stillstand (`posters.bareSpot`, `poster-math.js bare`),
+  nur mit `settings.hints`; `E` öffnet das Panel, Klick und Tippen nicht. Panel `browse`: Stöbern (`ui/browse.js`).
 * Postersuche: `electron/library/poster-search.js` (Desktop über `web-covers.js`, Browser über `web/web-posters.js`), `ui/poster-sharp.js`.
   `posters:search({ q, kind: 'film'|'book', lang, web, not })` → `{ ok, state, wait, items: [{ key, preview, title, year, width, height, source, site, page }] }`;
   `posters:get(key)` → `{ ok, bytes, title, … }`; `posters:better({ bytes, title, author, isbn, kind, lang })` → `{ ok, bytes, width, height, from, source }`

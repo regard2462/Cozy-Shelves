@@ -115,7 +115,9 @@ export class Hud {
     this.target = target;
     // a seat counts once it is close enough to sit down (target.near, world-actions.js SEAT_REACH)
     const reach = !this.panelOpen && !!target && (target.type !== 'seat' || !!target.near);
-    this.crosshair.classList.toggle('active', reach);
+    // (a bare wall is only an offer: a small label, no ring)
+    this.crosshair.classList.toggle('active', reach && target.type !== 'wall');
+    this.label.classList.toggle('small', target?.type === 'wall');
     this.#label(target, reach);
     // over a running film the ring and the label would sit in the middle of the picture: only briefly
     clearTimeout(this.ringTimer);
@@ -127,6 +129,7 @@ export class Hud {
   #lookText(target) {
     if (!target || target.type === 'book' || target.type === 'tablebook') return null;
     if (target.type === 'seat') return [SEATS[target.seat?.kind] || SEATS.chair, SIT];
+    if (target.type === 'wall') return [{ de: 'Leere Wand', en: 'Bare wall' }, { de: 'Poster aufhängen', en: 'Hang a poster' }];
     if (target.type === 'painting') return LOOK.painting;
     if (target.type === 'poster') return [target.poster.title || { de: 'Bild', en: 'Picture' }, touch ? { de: 'Umhängen', en: 'Move' } : { de: 'Umhängen · F Bearbeiten', en: 'Move · F Edit' }];
     // a lamp: E switches it off when it is on and on when it is off

@@ -21,14 +21,16 @@ mit freien Büchern, ein eingebauter Lesebrowser, ein Plattenspieler mit ruhiger
 Schachtisch mit Stockfish und Taktikaufgaben sowie zwei Computer am Eingang mit Katalog, Statistik und Spielen.
 Alles lässt sich mit Tastatur und Maus oder mit einem Controller bedienen.
 
-## Neu in 0.12.0 (in Arbeit)
+## Neu in 0.12.0
 
 * **Schärfere Weltkarte**: Straßen und Orte werden jetzt gezeichnet statt als Bild geladen. Sie bleiben bei jedem
   Zoom scharf, die Ortsnamen stehen in der Sprache der Oberfläche, und Dunkel und Sepia haben eigene Farben. Der Knopf
   ▦ unten rechts zeigt wieder das Kartenbild von OpenStreetMap.
 * **Weniger Arbeit pro Bild**: Das Licht der festen Lampen wird einmal berechnet und gespeichert, neu nur beim Schalten
   oder Dimmen. Was verdeckt ist, wird gar nicht erst beleuchtet, und vom Garten wird nur gezeichnet, was du siehst.
-  Das Bild bleibt dabei praktisch gleich.
+  Schatten entstehen nur neu, wenn sich etwas bewegt. Das Bild bleibt dabei praktisch gleich.
+* **Poster an leere Wände**: Bleibst du vor einem freien Stück Wand stehen, bietet ein kleiner Hinweis an, dort mit `E` ein
+  Poster aufzuhängen. Er verschwindet mit den übrigen Hinweisen (*Einstellungen → Hinweise einblenden*).
 
 ## Neu in 0.11.0
 

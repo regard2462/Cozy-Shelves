@@ -148,7 +148,7 @@ async function main() {
   // a touch screen (a phone, a tablet, the Android app): a finger looks around, a tap uses what the crosshair rests on,
   // the stick and the buttons of ui/touch-hud.js do the rest; the mouse is never caught there
   if (touch) {
-    touchInput = new TouchInput($('#world'), world, { onUse: () => world.actions.act('E') });
+    touchInput = new TouchInput($('#world'), world, { onUse: () => world.actions.act(world.actions.target?.type === 'wall' ? 'Click' : 'E') });
     world.player.noLock = true;
     document.documentElement.classList.add('touch');   // styles/touch.css: the key caps of the panels go
 

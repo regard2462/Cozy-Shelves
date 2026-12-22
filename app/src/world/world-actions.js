@@ -16,6 +16,7 @@ const OPEN_TURN = new THREE.Quaternion().setFromAxisAngle(UP, Math.PI);
 const CENTER = new THREE.Vector2(0, 0);
 /** E or a click sits you down only from this close (the look ray reaches 3.2 m, a long glide passed through tables). */
 export const SEAT_REACH = 2.5;
+const BARE_WAIT = 500;   // ms in front of a bare wall until it offers to hang a poster there
 const _hitPoint = new THREE.Vector3();
 /** The primed white of the canvas on the easel (easelTexture). */
 const EASEL_WHITE = '#f6f3ec';
@@ -292,7 +293,29 @@ export class Actions {
     this.aimHit = target?.type === 'interact' ? aim : null;
     // the projection screen can be aimed at from the sofa, far beyond the normal reach
     if (!target && w.cinema?.active) target = w.cinema.pick(w.camera, w.occluders);
+    if (!target) target = this.#bareWall(ray, wall); else this.bareSince = 0;
     this.#setTarget(target);
+  }
+  /** A bare piece of wall close in front: a poster could hang there. Only once the reader has stopped in front of it for a
+   *  moment (nobody wants it to flash up at every wall on the way), and only with the hints on: it is nothing else. */
+  #bareWall(ray, wall) {
+    const w = this.world, at = ray.origin, now = performance.now();
+    const still = this.bareAt && this.bareAt.distanceTo(at) < 0.03;
+    (this.bareAt ||= new THREE.Vector3()).copy(at);
+    if (w.player.seated || w.settings?.hints === false || !w.posters?.bareSpot(ray, wall, this.#hanging())) { this.bareSince = 0; return null; }
+    const shown = this.target?.type === 'wall';
+    if (!shown && (!still || !this.bareSince)) this.bareSince = now;
+    return shown || now - this.bareSince >= BARE_WAIT ? { type: 'wall', kind: 'wall', distance: 0 } : null;
+  }
+  /** The boxes of what hangs on the walls besides posters: everything with an action, and the signs over the shelves. */
+  #hanging() {
+    const signs = this.world.layout?.signs;
+    if (this.hangingFor !== signs || this.hangingOf !== this.pickables) {
+      this.hangingFor = signs; this.hangingOf = this.pickables;
+      this.hangingBoxes = this.pickables.map((p) => p.box);
+      for (const s of signs || []) { const r = Math.abs(Math.sin(s.rot || 0)) > 0.5, half = (s.maxW || 1.5) / 2; this.hangingBoxes.push(new THREE.Box3(new THREE.Vector3(s.x - (r ? 0.2 : half), s.y - 0.2, s.z - (r ? half : 0.2)), new THREE.Vector3(s.x + (r ? 0.2 : half), s.y + 0.2, s.z + (r ? half : 0.2)))); }
+    }
+    return this.hangingBoxes;
   }
   /** Beyond the normal reach: the nearest interactable along the ray up to the longest meta.reach, before walls and
    *  glass. It counts only when it has such a reach itself (a chair further away stays out of reach and in the way). */
@@ -357,6 +380,8 @@ export class Actions {
       if (key === 'Move') { if (!w.player.seatedReady || w.player.transition || !w.player.enabled) return false; this.stand(); return true; }
     } else if (key === 'Space') return w.player.jump();
     if (key === 'Move' || !t) return false;
+    // a bare wall: E opens the collection of pictures (a click or a tap on a wall does nothing, they happen by chance)
+    if (t.type === 'wall') { if (key !== 'E') return false; w.opts.onInteract?.('posters', {}); return true; }
     if (key === 'Click') {
       if (t.type === 'book') { w.opts.onInteract?.('bookinfo', { id: t.book.id }); return true; }
       if (t.type === 'tablebook') { w.opts.onInteract?.('read', { id: t.id }); return true; }

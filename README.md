@@ -44,6 +44,7 @@ keyboard and mouse or with a game controller.
 - A "recently read" shelf, a return desk, reading statistics and a reading diary on the computers.
 - Browse (`U`) finds a book without typing, by its properties and first letters, also among 10,000 books.
 - Your own pictures and book covers on the walls (`N`): any size and angle, overlapping, in the order you choose.
+  Stop in front of a bare piece of wall and a small hint offers to hang one there (`E`).
   "Find posters" shows the posters of a film, a series or a book while you type its title, and a click hangs one.
 - "Search in higher quality" replaces a blurry cover or poster by the same picture in a larger size, with a way back.
 - Three art styles (classic, cartoon, realistic) and a quality that adapts to the computer.

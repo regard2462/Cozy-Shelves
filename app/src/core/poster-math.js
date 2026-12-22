@@ -97,6 +97,12 @@ export function fitTo(p, wall) {
   const mid = (v, a, b) => (a > b ? (a + b) / 2 : Math.min(b, Math.max(a, v)));
   return { ...p, u: mid(p.u, ex + 0.01, wall.len - ex - 0.01), y: mid(p.y, low + ey, top - ey) };
 }
+/** Is the wall bare there: does the sheet hang on it without touching a poster, a picture, a lamp or a piece of furniture? */
+export function bare(p, wall, list) {
+  if (!hangs(p, wall) || list.some((q) => overlap(p, q))) return false;
+  const [ex, ey] = extent(p);
+  return !wall.blocks?.some((b) => p.u + ex > b.u0 && p.u - ex < b.u1 && p.y + ey > b.y0 && p.y - ey < b.y1);
+}
 /** Is there wall behind all of it: no door, no window, nothing built in front of the wall? */
 export function hangs(p, wall) {
   const [, ey] = extent(p), top = wall.top ?? wall.y1;

@@ -54,20 +54,32 @@ class SoftAO extends GTAOPass {
     this.combine = new FullScreenQuad(new THREE.ShaderMaterial({
       uniforms: { tScene: { value: null }, tAO: { value: null }, tDepth: { value: null }, uIntensity: { value: 1 }, uNearFar: { value: new THREE.Vector2() } },
       vertexShader: fsVert,
-      // the AO has half the picture's width and height: each pixel mixes the four AO values round it, those that lie at
-      // its own depth counting most (plainly stretched, the darkening of a corner spilled over the edge of what stands
-      // in front of it)
+      // the AO has half the picture's width and height: each pixel mixes the four AO values round it, those that lie on
+      // its own surface counting most. Its surface is the plane its depth goes on in (depth in the buffer runs evenly
+      // over a plane): by the distance alone the narrow top of a skirting board, a centimetre in front of the wall,
+      // counted as wall, and its shadow line broke up into dashes.
       fragmentShader: `uniform sampler2D tScene; uniform sampler2D tAO; uniform highp sampler2D tDepth; uniform float uIntensity; uniform vec2 uNearFar; varying vec2 vUv;
-float far(vec2 uv) { float d = textureLod(tDepth, uv, 0.0).x; return uNearFar.x * uNearFar.y / (uNearFar.y - d * (uNearFar.y - uNearFar.x)); }
+ivec2 last;
+float at(ivec2 p) { return texelFetch(tDepth, clamp(p, ivec2(0), last), 0).x; }
 void main() {
   vec4 c = texture2D(tScene, vUv);
-  vec2 size = vec2(textureSize(tAO, 0)), at = vUv * size - 0.5, base = floor(at), f = at - base;
-  float z = far(vUv), sum = 0.0, weight = 0.0;
+  ivec2 full = textureSize(tDepth, 0), p = ivec2(vUv * vec2(full)), x = ivec2(1, 0), y = ivec2(0, 1);
+  last = full - 1;
+  float d = at(p), l = at(p - x), r = at(p + x), b = at(p - y), t = at(p + y);
+  // the slope on the side where the depth goes on evenly
+  vec2 slope = vec2(abs(2.0 * l - at(p - 2 * x) - d) < abs(2.0 * r - at(p + 2 * x) - d) ? d - l : r - d, abs(2.0 * b - at(p - 2 * y) - d) < abs(2.0 * t - at(p + 2 * y) - d) ? d - b : t - d);
+  // a step in the buffer's depth as a share of the distance
+  float share = (uNearFar.y - uNearFar.x) / (uNearFar.y - d * (uNearFar.y - uNearFar.x));
+  vec2 size = vec2(textureSize(tAO, 0)), pos = vUv * size - 0.5, base = floor(pos), f = pos - base;
+  float sum = 0.0, weight = 0.0;
   for (int i = 0; i < 4; i++) {
-    vec2 o = vec2(i & 1, i >> 1), q = clamp((base + o + 0.5) / size, 0.5 / size, 1.0 - 0.5 / size);
-    vec2 b = mix(1.0 - f, f, o);
-    float w = (b.x * b.y + 0.001) / (0.004 + abs(far(q) - z) / z);
-    sum += w * textureLod(tAO, q, 0.0).r; weight += w;
+    ivec2 o = ivec2(i & 1, i >> 1), q = clamp(ivec2(base) + o, ivec2(0), ivec2(size) - 1);
+    // the pixel this AO value was worked out for (SoftAO: PIXEL)
+    ivec2 of = ivec2((vec2(q) + 0.5) / size * vec2(full) + 0.25);
+    vec2 m = mix(1.0 - f, f, vec2(o));
+    float off = abs(at(of) - d - dot(slope, vec2(of - p))) * share;
+    float w = (m.x * m.y + 0.001) / (0.0006 + off);
+    sum += w * texelFetch(tAO, q, 0).r; weight += w;
   }
   gl_FragColor = vec4(c.rgb * mix(1.0, sum / weight, uIntensity), c.a);
 }`,
@@ -92,7 +104,7 @@ ivec2 last; vec2 size;
 float at(ivec2 p) { return texelFetch(tDepth, clamp(p, ivec2(0), last), 0).x; }
 vec3 eye(ivec2 p, float d) { vec4 v = uInv * vec4((vec2(p) + 0.5) / size * 2.0 - 1.0, d * 2.0 - 1.0, 1.0); return v.xyz / v.w; }
 void main() {
-  ivec2 s = textureSize(tDepth, 0), p = ivec2(vUv * vec2(s)), x = ivec2(1, 0), y = ivec2(0, 1);
+  ivec2 s = textureSize(tDepth, 0), p = ivec2(vUv * vec2(s) + 0.25), x = ivec2(1, 0), y = ivec2(0, 1);
   size = vec2(s); last = s - 1;
   float c = at(p);
   vec3 e = eye(p, c), w = (uCam * vec4(e, 1.0)).xyz;
@@ -111,9 +123,13 @@ void main() {
     // where there is to be none (alpha 0) neither the AO nor its denoise is worked out (a return: after a discard some
     // drivers work the pixel out to the end all the same)
     const start = 'float depth = getDepth(vUv.xy);';
+    // at half size a pixel's middle lies on the corner of four of the scene's: always the same one of them, and its own
+    // place (rounded either way, neighbours took theirs from different rows)
+    const PIXEL = 'vec2 fullSize = vec2(textureSize(tDepth, 0)), own = (floor(vUv * fullSize + 0.25) + 0.5) / fullSize; float depth = getDepth(own);';
     for (const m of [this.gtaoMaterial, this.pdMaterial]) {
       if (!m.fragmentShader.includes(start)) throw new Error('SoftAO: three has another AO shader');
-      if (!m.fragmentShader.includes('no AO here')) m.fragmentShader = m.fragmentShader.replace(start, 'if (textureLod(tNormal, vUv, 0.0).a < 0.5) { gl_FragColor = vec4(1.0); return; }   // no AO here\n' + start);
+      if (!m.fragmentShader.includes('no AO here')) m.fragmentShader = m.fragmentShader.replace(start, 'if (textureLod(tNormal, vUv, 0.0).a < 0.5) { gl_FragColor = vec4(1.0); return; }   // no AO here\n' + PIXEL)
+        .replace('getViewPosition(vUv, depth)', 'getViewPosition(own, depth)');
       m.needsUpdate = true;
     }
   }
