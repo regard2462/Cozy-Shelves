@@ -26,6 +26,8 @@ Alles lässt sich mit Tastatur und Maus oder mit einem Controller bedienen.
 * **Schärfere Weltkarte**: Straßen und Orte werden jetzt gezeichnet statt als Bild geladen. Sie bleiben bei jedem
   Zoom scharf, die Ortsnamen stehen in der Sprache der Oberfläche, und Dunkel und Sepia haben eigene Farben. Der Knopf
   ▦ unten rechts zeigt wieder das Kartenbild von OpenStreetMap.
+* **Weniger Arbeit pro Bild**: Das Licht der festen Lampen wird einmal berechnet und gespeichert, neu nur beim Schalten
+  oder Dimmen. Und was verdeckt ist, wird gar nicht erst beleuchtet. Das Bild bleibt dabei praktisch gleich.
 
 ## Neu in 0.11.0
 

@@ -55,11 +55,14 @@ if ( cozyLampColor.w > 0.5 ) {
     if ( material.roughness < 0.8 ) {
       vec3 lvV = lvInv * geometryViewDir;
       for ( int i = 0; i < ${GLINTS}; i ++ ) {
+        // (a lamp shines on the floor of its own room and into the passage, not through the wall into the next room)
+        float lvRoom = cozyGlint[ i ].z > -5.8 ? smoothstep( -9.2, -8.0, lvWorld.z ) : 1.0 - smoothstep( -6.7, -5.5, lvWorld.z );
+        if ( cozyGlint[ i ].w * lvRoom <= 0.0 ) continue;
         vec3 lvTo = cozyGlint[ i ].xyz - lvWorld;
         float lvD = length( lvTo ), lvCos = dot( lvN, lvTo ) / max( lvD, 1e-3 );
-        if ( cozyGlint[ i ].w <= 0.0 || lvCos <= 0.0 || lvD > cozyGlintFall[ i ].x ) continue;
+        if ( lvCos <= 0.0 || lvD > cozyGlintFall[ i ].x ) continue;
         vec3 lvSpec = BRDF_GGX( lvTo / lvD, lvV, lvN, material );
-        reflectedLight.directSpecular += cozyLampColor.rgb * ( cozyGlint[ i ].w * lvCos * getDistanceAttenuation( lvD, cozyGlintFall[ i ].x, cozyGlintFall[ i ].y ) ) * lvSpec * material.multiScatteringCompensation;
+        reflectedLight.directSpecular += cozyLampColor.rgb * ( cozyGlint[ i ].w * lvRoom * lvCos * getDistanceAttenuation( lvD, cozyGlintFall[ i ].x, cozyGlintFall[ i ].y ) ) * lvSpec * material.multiScatteringCompensation;
       }
     }
   }

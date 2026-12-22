@@ -991,6 +991,11 @@ Prüfergebnisse: `docs/strands/android.md`.
     den Wert an ihrem Sampler, `World.maxAnisotropy` ist das echte Maximum);
   * das ferne Niveau der Bäume schon ab 25 bis 40 m (`NATURE.uLodNear/uLodFar`, sonst 45 bis 70 m;
     `garden.setQuality(q, { mobile })`), die Zweige der Vögel in den Kronen nur bis 40 m (`birds.js #twigsNear`);
+  * `world/depth-first.js` (`World.depthFirst`): Wände, gebündelte Möbel und Regalbücher schreiben zuerst nur ihre Tiefe,
+    danach beleuchtet der eigentliche Durchgang nur noch Sichtbares. Nur im Haus. `?depthfirst=0` schaltet es ab (Vergleich).
+  * `world/lamp-volume.js` (`World.lampVolume`): das Licht aller stehenden Lampen als Raster (zwei 3D-Texturen, 20 cm),
+    neu berechnet, wenn sich eine Lampenstärke ändert. Lampen mit Flackern oder Schatten bleiben echte Lichter. Muss vor
+    allem geladen werden, was three.js' Lichtcode kopiert. `?lampvolume=0` schaltet es ab.
   * `world/mobile.js` (`World.mobileTier`): vier Zonen (Garten, Halle, Durchgang, Bücherzimmer), die einander nur durch
     ihre Öffnungen sehen (Glasfront, Fenster des Bücherzimmers aus `layout.openings`, die beiden Bögen des Durchgangs).
     Vor jedem Bild werden die Öffnungen projiziert; was nur in Zonen ohne sichtbare Öffnung steht oder außerhalb des

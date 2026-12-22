@@ -584,7 +584,9 @@ export class World {
     this.bounce?.lampShadows();   // (first: a lamp that casts shadows stays a light of its own)
     this.lampVolume.adopt(this.lamps);
     this.mobileTier.cull = CULL;
-    this.mobileTier.setup(true, { pooled: this.quality !== 'high', lights: this.builtMobile ? 4 : this.quality === 'low' ? 6 : 9, shadows: this.quality === 'medium' });
+    // (the pool only has to stand in for what the grid does not hold: the two lights of the fire, the deck's, a few lamps)
+    const live = this.lampVolume.enabled ? 3 + this.lamps.length - this.lampVolume.lamps.length : Infinity;
+    this.mobileTier.setup(true, { pooled: this.quality !== 'high', lights: Math.min(this.builtMobile ? 4 : this.quality === 'low' ? 6 : 9, live), shadows: this.quality === 'medium' });
     this.#setDepthFirst();
     this.bounce?.invalidate();
     this.#padLights();
