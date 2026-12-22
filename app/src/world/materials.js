@@ -1,5 +1,6 @@
 // Material factory (cached) built on the procedural textures.
 import * as THREE from 'three';
+import './lamp-volume.js';   // (it changes the lighting chunk that is copied below)
 import './light-loop.js';   // (first: the lamps' loop in three's lighting chunk, before anything copies it)
 import { woodTexture, parquetTexture, paintTexture, plasterTexture, brickTexture, fabricTexture, leatherTexture, rugTexture, marbleTexture, paperTexture, wallpaperTexture, cofferTexture } from './textures.js';
 import { withLampSwitch } from './lamp-switch.js';

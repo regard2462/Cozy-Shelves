@@ -73,7 +73,7 @@ export class MobileTier {
     this.poolSize = lights;
     // the lights: every point light of the scene leaves the frame (layers), the pool stands in for them
     this.candidates = [];
-    if (pooled) w.scene.traverse((o) => { if (o.isPointLight && !o.userData.pad && !o.userData.mobilePool) this.candidates.push({ light: o, mask: o.layers.mask, zone: null }); });
+    if (pooled) w.scene.traverse((o) => { if (o.isPointLight && !o.userData.pad && !o.userData.mobilePool && !o.userData.baked) this.candidates.push({ light: o, mask: o.layers.mask, zone: null }); });
     for (const c of this.candidates) c.light.layers.disableAll();
     this.pool = new THREE.Group(); this.pool.name = 'mobile-lights';
     this.slots = [];

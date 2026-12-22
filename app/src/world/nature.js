@@ -6,6 +6,7 @@
 // All garden materials are MeshStandardMaterials patched in onBeforeCompile. Materials of one kind share a single
 // shader program (customProgramCacheKey), whatever texture they carry: one compile per kind, not per species.
 import * as THREE from 'three';
+import './lamp-volume.js';   // (it changes the lighting chunk that is copied below)
 import { LOOK } from './styles.js';
 import './light-loop.js';   // (first: the lamps' loop in three's lighting chunk, before anything copies it)
 import { seeded } from './geo.js';

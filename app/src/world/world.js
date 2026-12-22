@@ -4,6 +4,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { DepthFirst } from './depth-first.js';
+import { LampVolume } from './lamp-volume.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
@@ -184,6 +185,7 @@ import { MobileTier } from './mobile.js';
 import { LOOK, mergeStyle, RoomBounce } from './styles.js';
 import { REST } from '../core/graphics-auto.js';
 
+const LAMP_VOLUME = (() => { try { return new URLSearchParams(location.search).get('lampvolume') !== '0'; } catch { return true; } })();
 const DEPTH_FIRST = (() => { try { return new URLSearchParams(location.search).get('depthfirst') !== '0'; } catch { return true; } })();
 const CULL = (() => { try { return new URLSearchParams(location.search).get('cull') !== '0'; } catch { return true; } })();
 const BOOKEND = () => M.plain(0xe6dfd2, { roughness: 0.5, metalness: 0.05 });
@@ -390,6 +392,7 @@ export class World {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = LOOK.cartoon ? THREE.NeutralToneMapping : THREE.ACESFilmicToneMapping; this.renderer.toneMappingExposure = 1.0;
     this.renderer.shadowMap.enabled = true; this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.lampVolume = new LampVolume(this.renderer, LAMP_VOLUME);   // the light of the lamps, worked out once (lamp-volume.js)
     this.scene = new THREE.Scene(); this.scene.background = null;
     this.camera = new THREE.PerspectiveCamera(72, 1, 0.1, 300);
     this.lastTick = performance.now();
@@ -578,10 +581,11 @@ export class World {
     this.#batchStatic(); lap('batch');
     // the quality 'mobile' (mobile.js): its pool of lights, the trees and the openings of this build
     // (every quality leaves out what no opening shows; ?cull=0 draws it all, for comparisons)
+    this.bounce?.lampShadows();   // (first: a lamp that casts shadows stays a light of its own)
+    this.lampVolume.adopt(this.lamps);
     this.mobileTier.cull = CULL;
     this.mobileTier.setup(true, { pooled: this.quality !== 'high', lights: this.builtMobile ? 4 : this.quality === 'low' ? 6 : 9, shadows: this.quality === 'medium' });
     this.#setDepthFirst();
-    this.bounce?.lampShadows();
     this.bounce?.invalidate();
     this.#padLights();
     this.#warmUp(); lap('warmup');
@@ -1682,6 +1686,7 @@ export class World {
     for (const [m, e] of this.lampMats) { m.emissive.copy(glowColor); m.emissiveIntensity = e.base * b * (e.hall ? (1 - hallDim * 0.85) * goldDim : 1); }
     // lamps switched off by hand: their lights and decals fade with them, the shades in their shader (lamp-switch.js)
     this.lampSwitch.update(dt);
+    this.lampVolume.update(lampColor);
     // the shelf strips: a warm white that follows the warmth setting a little, never switched off
     SHELF_GLOW.value.lerpColors(LAMP_NEUTRAL, lampColor, 0.5).multiplyScalar(b);
     if (this.fire) this.fire.near = this.camera.position.z > HALL.z0 - 1 && this.camera.position.distanceTo(this.fire.group.position) < 12;
