@@ -1421,6 +1421,8 @@ wird beim Build nach `app/vendor` kopiert), `docs/CONTRACTS.md` (Modul-Schnittst
   sachlich, ohne Gedankenstriche als Satzzeichen. Alles Anklickbare ist auch mit der Tastatur erreichbar.
 * Jede neue Funktion und jeder behobene Fehler bekommt eine Prüfung in `build/scripts/` (Zeilen `PASS …`/`FAIL …` und
   eine Zusammenfassung). Prüfungen laufen stumm und unsichtbar und nur mit Testbüchereien.
+* Commits und Pull Requests nennen kein Werkzeug: keine Zeile „Co-Authored-By“, kein „Generated with …“, kein Link auf
+  eine Sitzung. `npm run check:commits` prüft die Commits und gehört zu `npm test`.
 * Keine persönlichen Daten in Code, Kommentaren, Tests oder Testdaten: `npm test` schließt `npm run check:privacy` ein.
   Die Liste verbotener Wörter liegt nur auf dem eigenen Rechner in `.privacy-words.json` (Aufbau im Kopf von
   `build/privacy-check.js`), ohne sie sucht die Prüfung nach Benutzerordnern in Pfaden.
