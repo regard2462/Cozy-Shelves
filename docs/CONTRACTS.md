@@ -484,6 +484,12 @@ allow: { rain, storm, fog, snow }, dayMinutes: 30, place: null }` (`place` = `{ 
   `LILY_PADS` gibt es nicht mehr.
 * Die Bäume gehen zwischen 45 und 70 m gleitend in ihre einfachere Form über (`NATURE.uLodNear`, `uLodFar`), jenseits
   von 70 m tauscht `garden.js` die Vorlage.
+* Vom Garten wird nur gezeichnet, was im Blick liegt: Der Boden besteht aus Kacheln (alle heißen `'ground'`, gemeinsame
+  Punkte, je ein eigener Index), Schilf außerhalb des Blicks lässt `reeds.update(camera)` weg. Rasen ab 14 m hat ein
+  Dreieck je Halm, unter tiefem Schnee entfällt er ganz.
+* Den Schatten des Kaminfeuers zeichnet `environment.js` nur neu, wenn sich in seiner Reichweite etwas geändert hat
+  (`Fire.#casters`, einmal je Sekunde gefragt). Was lebt und sich ständig ein wenig regt, setzt `userData.pose` an seiner
+  Gruppe (die Katze: je Haltung eine neue Zahl) und zählt dann als Ganzes.
 * Feuerschale (`firebowl.js`): `world.fireBowl` mit `position`, `level`, `isBurning()`, `toggle()` → bool und
   `setBurning(true|false|null)`; Bus `firebowl:change` `{ burning }`; Interaktion `'firebowl'` (`E`), Platzierungen
   `'firebowl'` und `'stump'` (vier Sitze), `outdoor.js` `FIREBOWL`, Ort `'firebowl'`. Ihr Licht fällt über
@@ -993,6 +999,8 @@ Prüfergebnisse: `docs/strands/android.md`.
     `garden.setQuality(q, { mobile })`), die Zweige der Vögel in den Kronen nur bis 40 m (`birds.js #twigsNear`);
   * `world/depth-first.js` (`World.depthFirst`): Wände, gebündelte Möbel und Regalbücher schreiben zuerst nur ihre Tiefe,
     danach beleuchtet der eigentliche Durchgang nur noch Sichtbares. Nur im Haus. `?depthfirst=0` schaltet es ab (Vergleich).
+  * `SoftAO` (`world.js`) zeichnet die Szene nicht mehr selbst: Die Flächenrichtungen kommen aus der Tiefe des Bildes.
+    AO bekommen nur Haus und Terrasse (nach der Lage im Raum), der Garten nicht;
   * `world/lamp-volume.js` (`World.lampVolume`): das Licht aller stehenden Lampen als Raster (zwei 3D-Texturen, 20 cm),
     neu berechnet, wenn sich eine Lampenstärke ändert. Lampen mit Flackern oder Schatten bleiben echte Lichter. Muss vor
     allem geladen werden, was three.js' Lichtcode kopiert. `?lampvolume=0` schaltet es ab.

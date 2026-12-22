@@ -27,7 +27,8 @@ Alles lässt sich mit Tastatur und Maus oder mit einem Controller bedienen.
   Zoom scharf, die Ortsnamen stehen in der Sprache der Oberfläche, und Dunkel und Sepia haben eigene Farben. Der Knopf
   ▦ unten rechts zeigt wieder das Kartenbild von OpenStreetMap.
 * **Weniger Arbeit pro Bild**: Das Licht der festen Lampen wird einmal berechnet und gespeichert, neu nur beim Schalten
-  oder Dimmen. Und was verdeckt ist, wird gar nicht erst beleuchtet. Das Bild bleibt dabei praktisch gleich.
+  oder Dimmen. Was verdeckt ist, wird gar nicht erst beleuchtet, und vom Garten wird nur gezeichnet, was du siehst.
+  Das Bild bleibt dabei praktisch gleich.
 
 ## Neu in 0.11.0
 

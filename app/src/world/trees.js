@@ -197,8 +197,9 @@ function buildLevels(species, seed) {
         const d = V(Math.cos(a), -0.25 - rnd() * 0.2 + t * 0.35, Math.sin(a));
         const start = along(trunk, Math.min(1, y / (H * trunkTop)));
         const pts = branchPath(start, d, len, 4, V(0, 0.35, 0), 0.08, rnd);
-        // (the far level keeps the low, long branches: higher up the needles hide them)
-        tubes.push({ pts, rad: pts.map((_, i) => 0.05 * (1 - t * 0.6) * (1 - i / 4)), sides: bSides, occ: () => 0.55 + 0.45 * t, far: t < 0.3 ? 3 : null });
+        // (the far level keeps the low, long branches: higher up the needles hide them, and what one sees of them there,
+        // a few centimetres thick, needs no more sides than a twig)
+        tubes.push({ pts, rad: pts.map((_, i) => 0.05 * (1 - t * 0.6) * (1 - i / 4)), sides: t < 0.3 ? bSides : 3, occ: () => 0.55 + 0.45 * t, far: t < 0.3 ? 3 : null });
         // needle sprays along the branch, lying flat-ish and facing up and out
         const nCards = Math.max(1, Math.round(len / 0.75));
         for (let c = 0; c < nCards; c++) {
