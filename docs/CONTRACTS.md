@@ -488,7 +488,7 @@ allow: { rain, storm, fog, snow }, dayMinutes: 30, place: null }` (`place` = `{ 
   Punkte, je ein eigener Index), Schilf außerhalb des Blicks lässt `reeds.update(camera)` weg. Rasen ab 14 m hat ein
   Dreieck je Halm, unter tiefem Schnee entfällt er ganz.
 * Den Schatten des Kaminfeuers zeichnet `environment.js` nur neu, wenn sich in seiner Reichweite etwas geändert hat
-  (`Fire.#casters`, einmal je Sekunde gefragt). Was lebt und sich ständig ein wenig regt, setzt `userData.pose` an seiner
+  (`casters.js`, einmal je Sekunde gefragt). Was lebt und sich ständig ein wenig regt, setzt `userData.pose` an seiner
   Gruppe (die Katze: je Haltung eine neue Zahl) und zählt dann als Ganzes.
 * Feuerschale (`firebowl.js`): `world.fireBowl` mit `position`, `level`, `isBurning()`, `toggle()` → bool und
   `setBurning(true|false|null)`; Bus `firebowl:change` `{ burning }`; Interaktion `'firebowl'` (`E`), Platzierungen

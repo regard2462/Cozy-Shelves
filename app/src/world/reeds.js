@@ -28,8 +28,11 @@ export function reedBed(x, z) {
 // ---------------------------------------------------------------- geometry ------------------------------------------
 /** Collects flora vertices (flora.js) with aPivot, the point a part draws back to beyond the near band. */
 class Collect {
-  constructor() { this.pos = []; this.nor = []; this.uv = []; this.part = []; this.piv = []; this.idx = []; }
+  /** coarse: the same vertices, joined over every second or third row only. */
+  constructor(coarse = false) { this.coarse = coarse; this.pos = []; this.nor = []; this.uv = []; this.part = []; this.piv = []; this.idx = []; }
   get n() { return this.pos.length / 3; }
+  /** The rows that are joined, as pairs [from, to]. */
+  spans(n) { const step = this.coarse ? Math.max(1, Math.ceil((n - 1) / 2)) : 1, out = []; for (let i = 0; i < n - 1; i += step) out.push([i, Math.min(n - 1, i + step)]); return out; }
   v(p, nrm, u, v, part, pivot) { this.pos.push(p.x, p.y, p.z); this.nor.push(nrm.x, nrm.y, nrm.z); this.uv.push(u, v); this.part.push(...part); this.piv.push(pivot.x, pivot.y, pivot.z); return this.n - 1; }
   /** A strip along `pts` (centre line) with half widths `w`, facing `side` across: rows of two vertices. */
   strip(pts, w, side, kind, H, flutter, rnd, pivot, uvAlong = true) {
@@ -41,7 +44,7 @@ class Collect {
       nrm.y = Math.abs(nrm.y) * 0.6 + 0.4; nrm.normalize();
       for (const s of [-1, 1]) this.v(p.clone().addScaledVector(side, s * w[i]), nrm, uvAlong ? t : 0.5, s * 0.5 + 0.5, [kind, clamp(p.y / H, 0, 1), flutter, rnd], pivot);
     });
-    for (let i = 0; i < pts.length - 1; i++) { const a = base + i * 2; this.idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
+    for (const [i, j] of this.spans(pts.length)) { const a = base + i * 2, b = base + j * 2; this.idx.push(a, b, a + 1, a + 1, b, b + 1); }
   }
   /** A thin round stem: a three-sided tube along `pts` with radii `r`. */
   tube(pts, r, kind, H, rnd, sides = 3) {
@@ -54,8 +57,8 @@ class Collect {
         this.v(p.clone().addScaledVector(nrm, r[i]), nrm, i / (pts.length - 1), k / sides, [kind, clamp(p.y / H, 0, 1), 0, rnd], p);
       }
     });
-    for (let i = 0; i < pts.length - 1; i++) for (let k = 0; k < sides; k++) {
-      const a = base + i * sides + k, b = base + i * sides + (k + 1) % sides, c = a + sides, d = b + sides;
+    for (const [i, j] of this.spans(pts.length)) for (let k = 0; k < sides; k++) {
+      const a = base + i * sides + k, b = base + i * sides + (k + 1) % sides, c = a + (j - i) * sides, d = b + (j - i) * sides;
       this.idx.push(a, c, b, b, c, d);
     }
   }
@@ -80,10 +83,11 @@ function curve(p, d, len, n, bend) { const pts = [p.clone()], dir = d.clone(); f
 const REED_H = 2.3, CATTAIL_H = 1.6;
 /**
  * A clump of common reed: 10 to 15 stems (1.65 to 2.6 m before the instance's scale), each with leaves on alternating
- * sides and a drooping plume. near: every leaf and seven plume branches; far: no leaves, three branches.
+ * sides and a drooping plume. near: every leaf and seven plume branches; far: no leaves, three branches. dist (from
+ * 45 m on, where a stem is thinner than a pixel): the same stems and branches with half the segments.
  */
-function reedClump(seed, far) {
-  const rnd = seeded(seed), c = new Collect(), H = REED_H;
+function reedClump(seed, far, dist = false) {
+  const rnd = seeded(seed), c = new Collect(dist), H = REED_H;
   const n = 14 + Math.floor(rnd() * 6);
   for (let k = 0; k < n; k++) {
     const sr = rnd(), a = rnd() * Math.PI * 2, d = Math.sqrt(rnd()) * 0.36, h = H * (0.68 + rnd() * 0.46);
@@ -115,8 +119,8 @@ function reedClump(seed, far) {
   return c.geometry(0.32, H * 1.2);
 }
 /** A clump of cattail: ten or so strap leaves from the foot, slightly twisted, and two or three stalks with a cob. */
-function cattailClump(seed) {
-  const rnd = seeded(seed), c = new Collect(), H = CATTAIL_H;
+function cattailClump(seed, dist = false) {
+  const rnd = seeded(seed), c = new Collect(dist), H = CATTAIL_H;
   const n = 20 + Math.floor(rnd() * 8);
   for (let k = 0; k < n; k++) {
     const a = rnd() * Math.PI * 2, d = Math.sqrt(rnd()) * 0.22, h = H * (0.55 + rnd() * 0.45), sr = rnd();
@@ -180,15 +184,15 @@ function placeClumps(pads) {
  * The reeds: { group, clumps, meshes ({ mesh } each), update(camera), setQuality(q) }. `pads`: the lily pads (they keep
  * the reeds off). One instanced mesh per kind and variant and one more for each reed variant's far clumps: update()
  * hands every clump to its near or its far mesh by the distance (from 25 m on, where the shader has drawn every leaf
- * back, both look the same) and leaves out those beyond 95 m and those out of view.
+ * back, both look the same; from 45 m on with half the segments) and leaves out those beyond 95 m and those out of view.
  */
 export function makeReeds(pads = []) {
   const clumps = placeClumps(pads);
   const mat = floraMaterial();
-  const geos = { reed: [0, 1].map((v) => ({ near: reedClump(91 + v * 7, false), far: reedClump(91 + v * 7, true) })), cattail: [0, 1].map((v) => { const g = cattailClump(301 + v * 13); return { near: g, far: g }; }) };
+  const geos = { reed: [0, 1].map((v) => ({ near: reedClump(91 + v * 7, false), far: reedClump(91 + v * 7, true), dist: reedClump(91 + v * 7, true, true) })), cattail: [0, 1].map((v) => { const g = cattailClump(301 + v * 13); return { near: g, far: g, dist: cattailClump(301 + v * 13, true) }; }) };
   // every clump the same per-instance data (aInst: none needed): one zero buffer shared by every geometry
   const most = 512, zero = new THREE.InstancedBufferAttribute(new Float32Array(most * 4), 4);
-  for (const list of Object.values(geos)) for (const g of list) for (const x of [g.near, g.far]) x.setAttribute('aInst', zero);
+  for (const list of Object.values(geos)) for (const g of list) for (const x of [g.near, g.far, g.dist]) x.setAttribute('aInst', zero);
   const group = new THREE.Group(); group.name = 'reeds';
   const meshes = [];
   const make = (geo, n) => {
@@ -200,7 +204,7 @@ export function makeReeds(pads = []) {
     group.add(mesh); meshes.push({ mesh });
     return mesh;
   };
-  // per kind and variant: its clumps, their matrices and tints, and how each is drawn now (0 not, 1 near, 2 far)
+  // per kind and variant: its clumps, their matrices and tints, and how each is drawn now (0 not, 1 near, 2 far, 3 distant)
   const sets = [], m = new THREE.Matrix4(), q = new THREE.Quaternion(), UP = new THREE.Vector3(0, 1, 0), at = new THREE.Vector3(), size = new THREE.Vector3();
   for (const kind of ['reed', 'cattail']) for (const variant of [0, 1]) {
     const list = clumps.filter((c) => c.kind === kind && c.variant === variant).slice(0, most);
@@ -210,7 +214,7 @@ export function makeReeds(pads = []) {
       m.compose(at.set(c.x, c.y - 0.04, c.z), q.setFromAxisAngle(UP, c.rot), size.setScalar(c.h / (kind === 'reed' ? REED_H : CATTAIL_H))).toArray(s.mats, i * 16);
       s.tints.fill(c.tint, i * 3, i * 3 + 3);
     });
-    s.near = make(geo.near, list.length); s.far = geo.far !== geo.near ? make(geo.far, list.length) : null;
+    s.near = make(geo.near, list.length); s.far = geo.far !== geo.near ? make(geo.far, list.length) : null; s.dist = make(geo.dist, list.length);
     sets.push(s);
   }
   const fill = (mesh, s, which) => {
@@ -236,12 +240,13 @@ export function makeReeds(pads = []) {
           // (half a metre between the two ways, so that a clump does not swap back and forth)
           // (out of view: not drawn; the sphere is wider than the clump, which has a place again before it comes into view)
           ball.center.set(c.x, c.y + 1, c.z);
-          const now = (share < 1 && i % 2) || d > 95 || !view.intersectsSphere(ball) ? 0 : s.far && d > (was === 1 ? 25.5 : 25) ? 2 : 1;
+          const now = (share < 1 && i % 2) || d > 95 || !view.intersectsSphere(ball) ? 0 : d > (was === 3 ? 45 : 45.5) ? 3 : s.far && d > (was === 1 ? 25.5 : 25) ? 2 : 1;
           if (now !== was) { s.state[i] = now; changed = true; }
         }
         if (!changed) continue;
         fill(s.near, s, 1);
         if (s.far) fill(s.far, s, 2);
+        fill(s.dist, s, 3);
       }
     },
     /** 'low': every second clump. */

@@ -29,8 +29,9 @@ class ScenePass extends RenderPass {
   }
 }
 /** Ambient occlusion. It reads the depth the scene has written: transparent things (glass, the projector
- *  beam, fire, contact shadows, the film picture) write none, so they neither cast AO nor block it. Full resolution:
- *  at half resolution the noise of the sampling pattern showed as grain on the plaster.
+ *  beam, fire, contact shadows, the film picture) write none, so they neither cast AO nor block it. At half the
+ *  picture's width and height, denoised there and fitted to the edges by depth when it is laid on (`combine`): stretched
+ *  plainly, the noise of the sampling pattern showed as grain on the plaster.
  *  The AO is one number per pixel: its buffer and the denoised one hold one channel (half float, the same values the
  *  four-channel buffers held; the denoise reads 25 of them per pixel), and the picture is darkened by one pass that
  *  reads the scene and the AO and writes the product (three's own output copied the scene into the write buffer and
@@ -51,10 +52,25 @@ class SoftAO extends GTAOPass {
     this.pdMaterial.uniforms.tNoise.value = this.pdNoiseTexture;
     this.output = GTAOPass.OUTPUT.Off;   // the parent draws nothing into the buffers; `combine` does (a debug output of the checks still shows)
     this.combine = new FullScreenQuad(new THREE.ShaderMaterial({
-      uniforms: { tScene: { value: null }, tAO: { value: null }, uIntensity: { value: 1 } },
+      uniforms: { tScene: { value: null }, tAO: { value: null }, tDepth: { value: null }, uIntensity: { value: 1 }, uNearFar: { value: new THREE.Vector2() } },
       vertexShader: fsVert,
-      fragmentShader: 'uniform sampler2D tScene; uniform sampler2D tAO; uniform float uIntensity; varying vec2 vUv;\n'
-        + 'void main() { vec4 c = texture2D(tScene, vUv); gl_FragColor = vec4(c.rgb * mix(1.0, texture2D(tAO, vUv).r, uIntensity), c.a); }',
+      // the AO has half the picture's width and height: each pixel mixes the four AO values round it, those that lie at
+      // its own depth counting most (plainly stretched, the darkening of a corner spilled over the edge of what stands
+      // in front of it)
+      fragmentShader: `uniform sampler2D tScene; uniform sampler2D tAO; uniform highp sampler2D tDepth; uniform float uIntensity; uniform vec2 uNearFar; varying vec2 vUv;
+float far(vec2 uv) { float d = textureLod(tDepth, uv, 0.0).x; return uNearFar.x * uNearFar.y / (uNearFar.y - d * (uNearFar.y - uNearFar.x)); }
+void main() {
+  vec4 c = texture2D(tScene, vUv);
+  vec2 size = vec2(textureSize(tAO, 0)), at = vUv * size - 0.5, base = floor(at), f = at - base;
+  float z = far(vUv), sum = 0.0, weight = 0.0;
+  for (int i = 0; i < 4; i++) {
+    vec2 o = vec2(i & 1, i >> 1), q = clamp((base + o + 0.5) / size, 0.5 / size, 1.0 - 0.5 / size);
+    vec2 b = mix(1.0 - f, f, o);
+    float w = (b.x * b.y + 0.001) / (0.004 + abs(far(q) - z) / z);
+    sum += w * textureLod(tAO, q, 0.0).r; weight += w;
+  }
+  gl_FragColor = vec4(c.rgb * mix(1.0, sum / weight, uIntensity), c.a);
+}`,
       blending: THREE.NoBlending, depthTest: false, depthWrite: false,
     }));
   }
@@ -65,7 +81,7 @@ class SoftAO extends GTAOPass {
     const old = this.normalRenderTarget;
     this.normalRenderTarget = new THREE.WebGLRenderTarget(old.width, old.height, { type: THREE.HalfFloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: false });
     this.setGBuffer(depth, this.normalRenderTarget.texture);
-    this.depthRenderMaterial.uniforms.tDepth.value = depth;
+    this.depthRenderMaterial.uniforms.tDepth.value = this.combine.material.uniforms.tDepth.value = depth;
     old.depthTexture?.dispose(); old.dispose();
     this.faces ||= new FullScreenQuad(new THREE.ShaderMaterial({
       uniforms: { tDepth: { value: null }, uInv: { value: new THREE.Matrix4() }, uCam: { value: new THREE.Matrix4() } },
@@ -76,7 +92,7 @@ ivec2 last; vec2 size;
 float at(ivec2 p) { return texelFetch(tDepth, clamp(p, ivec2(0), last), 0).x; }
 vec3 eye(ivec2 p, float d) { vec4 v = uInv * vec4((vec2(p) + 0.5) / size * 2.0 - 1.0, d * 2.0 - 1.0, 1.0); return v.xyz / v.w; }
 void main() {
-  ivec2 s = textureSize(tDepth, 0), p = ivec2(gl_FragCoord.xy), x = ivec2(1, 0), y = ivec2(0, 1);
+  ivec2 s = textureSize(tDepth, 0), p = ivec2(vUv * vec2(s)), x = ivec2(1, 0), y = ivec2(0, 1);
   size = vec2(s); last = s - 1;
   float c = at(p);
   vec3 e = eye(p, c), w = (uCam * vec4(e, 1.0)).xyz;
@@ -101,6 +117,11 @@ void main() {
       m.needsUpdate = true;
     }
   }
+  /** The AO is soft: worked out for every second pixel each way (a quarter of the work), `combine` fits it to the edges. */
+  setSize(width, height) {
+    const k = this.half === false ? 1 : 0.5;
+    super.setSize(Math.max(1, Math.ceil(width * k)), Math.max(1, Math.ceil(height * k)));
+  }
   /** three's _generateNoise with a seeded source (GTAOPass.js). */
   #seededNoise(size) {
     const simplex = new SimplexNoise({ random: seeded(0x5eed) });
@@ -123,6 +144,7 @@ void main() {
     if (this.output !== GTAOPass.OUTPUT.Off) return;
     const u = this.combine.material.uniforms;
     u.tScene.value = readBuffer.texture; u.tAO.value = this.pdRenderTarget.texture; u.uIntensity.value = this.blendIntensity;
+    u.uNearFar.value.set(this.camera.near, this.camera.far);
     renderer.setRenderTarget(this.renderToScreen ? null : writeBuffer);
     this.combine.render(renderer);
   }
@@ -299,10 +321,10 @@ function solidBounds(obj) {
 const lampTierFor = (quality) => ({ mobile: 1, low: 1, medium: 2, high: 3 }[quality] || 3);
 /** The quality 'mobile' (phones and tablets, the default of a touch screen: core/api-web.js) is 'low' with less work for
  *  a small graphics chip: at most MOBILE_PIXELS × resolutionScale² pixels in the drawing buffer (a phone 0.6 million, a
- *  screen with a short side of 600 dp and more 0.9 million), anisotropic filtering up to 4 samples, the trees' far
+ *  screen with a short side of 600 dp and more 0.9 million), the trees' far
  *  level from 25 m on (garden.js) and the birds' twigs only near (birds.js). */
 const MOBILE_PIXELS = { phone: 0.6e6, tablet: 0.9e6 };
-const MOBILE_ANISO = 4;
+const ANISOTROPY = 4;   // samples at most, at every quality: beyond four no picture of the rooms showed a difference
 /** The most pixels the drawing buffer has per quality, times resolutionScale² (2560 × 1440, 1920 × 1080, 1600 × 900). */
 const PIXELS = { high: 3.7e6, medium: 2.1e6, low: 1.45e6 };
 function mobilePixels() {
@@ -488,7 +510,7 @@ export class World {
     this.ao = new SoftAO(this.scene, this.camera, 2, 2, undefined,
       // a small radius: corners and gaps darken, walls no longer get dark clouds from furniture a metre away
       { radius: 0.35, distanceExponent: 1.0, thickness: 1.5, scale: 1.4, samples: 12, distanceFallOff: 1.0, screenSpaceRadius: false },
-      { lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 8, rings: 2, samples: 12 });
+      { lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 5, rings: 2, samples: 12 });   // (radius: in pixels of the AO's own, half as fine picture)
     // Software rendering (SwiftShader, llvmpipe) cannot afford it; ?ao=1 forces it for screenshots.
     let gl = '';
     try { const c = r.getContext(); const ext = c.getExtension('WEBGL_debug_renderer_info'); gl = ext ? c.getParameter(ext.UNMASKED_RENDERER_WEBGL) : c.getParameter(c.RENDERER); } catch {}
@@ -1479,10 +1501,10 @@ export class World {
   applySettings(s) {
     this.settings = s || this.settings;
     const g = this.settings.graphics || {};
-    // 'mobile' draws as 'low' does (the same programs, lamps and passes) with the savings of #applyMobile on top
+    // 'mobile' draws as 'low' does (the same programs, lamps and passes) with the savings of fewer pixels on top
     this.mobile = g.quality === 'mobile';
     this.quality = this.mobile ? 'low' : g.quality || 'high';
-    this.#applyMobile();
+    this.#limitAnisotropy();
     this.player.sensitivity = g.mouseSensitivity || 1; this.player.fov = g.fov || 72;
     // 0 = the display's rate; phones start at 30 (api-web.js freshProfileOverrides)
     // (never chosen: 60; a display of 144 Hz had the card draw a quiet room 144 times a second)
@@ -1540,15 +1562,14 @@ export class World {
     this.lampSwitch.apply(this.settings.lampsOff);   // the lamps switched off by hand (lamp-switch.js)
     this.floors.apply(this.settings.floor);          // the floor of the rooms (floors.js)
   }
-  /** The anisotropic filtering of 'mobile' (MOBILE_ANISO samples at most; the other qualities the card's maximum).
+  /** The anisotropic filtering: ANISOTROPY samples at most.
    *  three takes the limit from capabilities.getMaxAnisotropy() when it uploads a texture, so the limit goes there;
-   *  the textures already on the card get it on their sampler (three sets the parameter only at an upload). A texture
-   *  made while 'mobile' was on keeps the 4 it asked for until the next start (walls, signs and the world map ask
-   *  the capabilities). */
-  #applyMobile() {
+   *  the textures already on the card get it on their sampler (three sets the parameter only at an upload). (Walls, signs and the world
+   *  map ask the capabilities.) */
+  #limitAnisotropy() {
     const caps = this.renderer.capabilities;
     this.maxAnisotropy ??= caps.getMaxAnisotropy();
-    const cap = this.mobile ? Math.min(MOBILE_ANISO, this.maxAnisotropy) : this.maxAnisotropy;
+    const cap = Math.min(ANISOTROPY, this.maxAnisotropy);
     if (this.anisotropyCap === cap) return;
     this.anisotropyCap = cap;
     caps.getMaxAnisotropy = () => cap;

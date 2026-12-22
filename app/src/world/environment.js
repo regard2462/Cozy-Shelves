@@ -4,6 +4,7 @@
 // The weather comes as a mix of continuous parts (sky-state.js: cloud, overcast, rain, snow, thunder, fog, wind, wet,
 // cover, frozen), so one weather blends into the next; the night sky has the moon of the date and stars that turn with
 // the sky time (celestial.js).
+import { castersOf } from './casters.js';
 import * as THREE from 'three';
 import { lerp, clamp, smoothstep } from './geo.js';
 import { makeGarden } from './garden.js';
@@ -63,7 +64,7 @@ export class Environment {
     this.sun.shadow.bias = -0.0006; this.sun.shadow.normalBias = 0.035; this.sun.shadow.radius = 2;
     this.sunTarget = new THREE.Object3D(); scene.add(this.sunTarget); this.sun.target = this.sunTarget; scene.add(this.sun);
     // The scene is almost entirely static: the sun's shadow map is drawn again only when its frustum moved (the player
-    // walked on to the next step, the sun went on by a fraction of a texel's worth) and once a second for the cat.
+    // walked on to the next step, the sun went on by a texel's worth) or something in it did (casters.js).
     this.sun.shadow.autoUpdate = false; this.sun.shadow.needsUpdate = true;
     this.sunShadowTimer = 0; this.shadowAt = { r: NaN, u: NaN, dir: new THREE.Vector3(), frames: 0, pending: false };
     this.shadowRedraws = 0;   // (the checks)
@@ -380,7 +381,7 @@ export class Environment {
   /**
    * The sun's shadow map. Its frustum stays round the player in steps of about 1.5 m that are a whole number of its texels
    * along the light's own axes (so the shadows do not swim when it moves on). It is drawn again when the sun has gone on
-   * by a third of a texel at the tip of the shadow of a crown 8 m up (the sun's direction changes every frame now: the
+   * by a texel at the tip of the shadow of a crown 8 m up (finer than that neither map can tell) (the sun's direction changes every frame now: the
    * shadows move smoothly instead of jumping every few seconds). Then the trees' map (godrays.js) is drawn on that frame
    * and the sun's map on the next, so no frame pays for both (at most 30 times a second each).
    */
@@ -399,13 +400,18 @@ export class Environment {
     this.sunShadowTimer -= dt;
     at.frames++;
     if (at.pending) { at.pending = false; this.#redraw(); return; }
-    const allowed = clamp((texel / 3) * Math.max(0.12, d.y) ** 2 / 8, 0.00004, 0.002);
+    const allowed = clamp(texel * Math.max(0.12, d.y) ** 2 / 8, 0.00012, 0.002);
     const moved = at.dir.angleTo(d) > allowed;
-    // the cat is the only thing that moves: once a second is enough, and by moonlight not at all
-    const periodic = this.sunShadowTimer <= 0 && this.daylight > 0.05;
+    // once a second: has anything that throws a shadow moved (the cat, the door, a book)? by moonlight nobody would see it
+    let stirred = false;
+    if (this.sunShadowTimer <= 0 && this.daylight > 0.05) {
+      this.sunShadowTimer = 1.0;
+      const now = castersOf(this.scene);
+      stirred = now !== this.castersWere; this.castersWere = now;
+    }
     if (sr !== at.r || su !== at.u) { at.r = sr; at.u = su; this.#redraw(); }
     else if (moved && at.frames >= 1) { at.dir.copy(d); at.frames = 0; this.treesDue = true; at.pending = true; }
-    else if (periodic) this.#redraw();
+    else if (stirred) this.#redraw();
   }
   #redraw() { this.sun.shadow.needsUpdate = true; this.shadowRedraws++; this.shadowAt.dir.copy(this.sunDir); this.shadowAt.frames = 0; this.sunShadowTimer = 1.0; }
 }
@@ -452,7 +458,7 @@ export class Fire {
     // the wall light on the south wall (only a uniform, no extra cost)
     this.light.shadow.radius = 6;
     // a cube shadow renders the room six times (some 300 draws), and nearly always nothing in it has moved: once a second
-    // it is asked whether anything has (#casters), and drawn only then
+    // it is asked whether anything has (casters.js), and drawn only then
     this.light.shadow.autoUpdate = false; this.light.shadow.needsUpdate = true; this.shadowTimer = 0; this.castersWere = 0;
     this.group.add(this.light);
     this.glow = new THREE.PointLight(0xff5a1a, 0, 3.5, 1.35); this.glow.position.set(0, 0.2, 0.1); this.group.add(this.glow);
@@ -463,7 +469,7 @@ export class Fire {
     this.shadowTimer -= dt;
     if (this.shadowTimer <= 0 && this.near !== false && this.light.castShadow) {
       this.shadowTimer = 1.0;
-      const now = this.#casters();
+      const now = castersOf(this.group.parent, this.group.position, 14, 'garden');   // (the garden is out of its reach)
       if (now !== this.castersWere) { this.castersWere = now; this.light.shadow.needsUpdate = true; }
     }
     const flicker = 0.85 + Math.sin(this.t * 9.3) * 0.06 + Math.sin(this.t * 23.7) * 0.05 + Math.sin(this.t * 3.1) * 0.05;
@@ -471,30 +477,6 @@ export class Fire {
     const pos = this.embers.geometry.attributes.position;
     for (let i = 0; i < pos.count; i++) { let y = pos.getY(i) + this.emberVel[i] * dt; let x = pos.getX(i) + Math.sin(this.t * 3 + i) * 0.05 * dt; if (y > 0.9) { y = 0.05; x = (Math.random() - 0.5) * 0.4; } pos.setY(i, y); pos.setX(i, x); }
     pos.needsUpdate = true;
-  }
-  /** A number that changes when anything that throws a shadow within the reach of the fire has come, gone or moved (by
-   *  about 2 cm): the door, books taken out, a board set up, the cat (`userData.pose`: as a whole, by its place and its
-   *  posture; its breath and the tip of its tail do not count). The garden is
-   *  out of its reach. */
-  #casters() {
-    let h = 17;
-    const add = (v) => { h = (Math.imul(h, 31) + Math.round(v)) | 0; }, at = this.group.position;
-    const place = (e) => { add(e[12] * 50); add(e[13] * 50); add(e[14] * 50); add(e[0] * 12); add(e[2] * 12); add(e[5] * 12); add(e[6] * 12); };
-    const walk = (o) => {
-      if (!o.visible || o.name === 'garden') return;
-      const pose = o.userData.pose;
-      if (pose !== undefined) { add(pose); place(o.matrixWorld.elements); return; }
-      if (o.castShadow && !o.isLight) {
-        const e = o.matrixWorld.elements;
-        if (o.isInstancedMesh) { add(o.id); add(o.count); add(o.instanceMatrix.version); }
-        else if (Math.hypot(e[12] - at.x, e[13] - at.y, e[14] - at.z) < 14) {
-          add(o.id); add(o.geometry.id); place(e);
-        }
-      }
-      for (const c of o.children) walk(c);
-    };
-    if (this.group.parent) walk(this.group.parent);
-    return h;
   }
   dispose() {
     for (const m of this.planes) m.geometry.dispose();
