@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { DepthFirst } from './depth-first.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
@@ -11,6 +12,21 @@ import { SimplexNoise } from 'three/addons/math/SimplexNoise.js';
 import { seeded } from '../core/hash.js';
 
 const fsVert = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
+/** The scene, with the depth of the house written before anything is lit (depth-first.js). */
+class ScenePass extends RenderPass {
+  constructor(scene, camera, depthFirst) { super(scene, camera); this.depthFirst = depthFirst; }
+  render(renderer, writeBuffer, readBuffer, ...rest) {
+    const d = this.depthFirst;
+    // (from the garden the house hides next to nothing: the depth pass would only cost)
+    if (!d.enabled || !d.pairs.length || this.camera.position.z > HOUSE.front) { super.render(renderer, writeBuffer, readBuffer, ...rest); return; }
+    const auto = renderer.autoClear; renderer.autoClear = false;
+    renderer.setRenderTarget(this.renderToScreen ? null : readBuffer);
+    renderer.clear(renderer.autoClearColor, renderer.autoClearDepth, renderer.autoClearStencil);
+    d.render(renderer, this.camera);
+    this.clear = false;
+    try { super.render(renderer, writeBuffer, readBuffer, ...rest); } finally { this.clear = true; renderer.autoClear = auto; }
+  }
+}
 /** What a program of an override material depends on besides the material: the kind of object (SoftAO's normal pass). */
 const kindOf = (o) => (o.isBatchedMesh ? 8 : 0) + (o.isSkinnedMesh ? 4 : 0) + (o.isInstancedMesh ? (o.instanceColor ? 2 : 1) : 0);
 /** three's order of the opaque things (painterSortStable) with the kind of object before the material. */
@@ -157,7 +173,7 @@ import { SkyState } from './sky-state.js';
 import { RoomReflections } from './glass-reflect.js';
 import { Fauna } from './fauna.js';
 import { fireBowlProp, logStump } from './firebowl.js';
-import { outside, groundHeight, keepInside, freeOutside } from './outdoor.js';
+import { HOUSE, outside, groundHeight, keepInside, freeOutside } from './outdoor.js';
 import { AudiobookShelf } from './audiobook-shelf.js';
 import { tr } from '../core/i18n.js';
 import { waitingCard, ADD_BOOKS_HINT } from './empty-library.js';
@@ -168,6 +184,7 @@ import { MobileTier } from './mobile.js';
 import { LOOK, mergeStyle, RoomBounce } from './styles.js';
 import { REST } from '../core/graphics-auto.js';
 
+const DEPTH_FIRST = (() => { try { return new URLSearchParams(location.search).get('depthfirst') !== '0'; } catch { return true; } })();
 const CULL = (() => { try { return new URLSearchParams(location.search).get('cull') !== '0'; } catch { return true; } })();
 const BOOKEND = () => M.plain(0xe6dfd2, { roughness: 0.5, metalness: 0.05 });
 
@@ -440,7 +457,8 @@ export class World {
     this.composer = new EffectComposer(r, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: this.msaa }));
     const plain = this.composer.renderTarget2;
     plain.samples = 0; plain.depthBuffer = false;
-    this.renderPass = new RenderPass(this.scene, this.camera); this.composer.addPass(this.renderPass);
+    this.depthFirst = new DepthFirst(); this.depthFirst.enabled = DEPTH_FIRST;
+    this.renderPass = new ScenePass(this.scene, this.camera, this.depthFirst); this.composer.addPass(this.renderPass);
     // contact darkening in corners, under shelves and between books ('high' quality only)
     this.ao = new SoftAO(this.scene, this.camera, 2, 2, undefined,
       // a small radius: corners and gaps darken, walls no longer get dark clouds from furniture a metre away
@@ -562,6 +580,7 @@ export class World {
     // (every quality leaves out what no opening shows; ?cull=0 draws it all, for comparisons)
     this.mobileTier.cull = CULL;
     this.mobileTier.setup(true, { pooled: this.quality !== 'high', lights: this.builtMobile ? 4 : this.quality === 'low' ? 6 : 9, shadows: this.quality === 'medium' });
+    this.#setDepthFirst();
     this.bounce?.lampShadows();
     this.bounce?.invalidate();
     this.#padLights();
@@ -611,6 +630,7 @@ export class World {
     this.layout = next; this.department = next.department; this.recent = recent;
     this.#buildShelves();
     this.mobileTier.refreshShelves();
+    this.#setDepthFirst();
     this.reflections?.invalidate();
     this.bounce?.invalidate(); this.bounce?.refreshShadows();
     this.actions.setBasket([...this.actions.basket]);
@@ -629,6 +649,7 @@ export class World {
     this.static.remove(this.shelfGroup); this.retired.push(this.shelfGroup); this.shelfGroup = null;
     this.#buildShelves();
     this.mobileTier.refreshShelves();
+    this.#setDepthFirst();
     this.actions.setBasket([...this.actions.basket]);
     this.actions.refreshDisplayTable();
     this.#warmUp();
@@ -681,8 +702,9 @@ export class World {
       walk(root);
     }
     const g = new THREE.Group(); g.name = 'static-batched'; g.userData.batch = true;
+    this.singles = [];   // (still furniture that is the only one of its material: a rug, the sofa)
     for (const { mat, cast, receive, meshes } of groups.values()) {
-      if (meshes.length < 2) continue;
+      if (meshes.length < 2) { this.singles.push(...meshes); continue; }
       const geos = meshes.map((m) => {
         let geo = m.geometry.clone().applyMatrix4(m.matrixWorld);
         if (geo.index) geo = geo.toNonIndexed();
@@ -701,6 +723,17 @@ export class World {
       for (const m of meshes) { m.visible = false; m.userData.batched = true; }
     }
     this.static.add(g);
+  }
+
+  /** What writes its depth before the lit pass: the walls and floors, the batched furniture, the books on the shelves. */
+  #setDepthFirst() {
+    const parts = [...this.singles];
+    for (const c of this.static.children) {
+      if (c.name === 'structure') c.traverse((o) => { if (o.isMesh) parts.push(o); });
+      else if (c.userData.batch) parts.push(...c.children);
+    }
+    parts.push(...this.books.meshes);
+    this.depthFirst.setMeshes(parts);
   }
 
   /** Compile every shader now and upload the textures over the next frames, so nothing stalls the first time
