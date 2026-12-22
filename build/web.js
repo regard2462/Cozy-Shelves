@@ -120,6 +120,7 @@ async function bundle() {
     'floor-worker': 'app/src/workers/floor-worker.js',         // the floors of the rooms (world/floors.js)
     'diagram-worker': 'app/src/workers/diagram-worker.js',     // chess diagrams on night pages (reader)
     'side-cover-worker': 'app/src/workers/side-cover-worker.js',   // the covers on the sides of the books
+    'map-worker': 'node_modules/maplibre-gl/dist/maplibre-gl-worker.mjs',   // reads the vector tiles of the world map (ui/worldmap/vector-layer.js)
     'texture-worker': 'app/src/workers/texture-worker.js',     // the textures of the rooms painted ahead at a first start
   };
   // the store of painted textures is keyed by the painters' source (world/texture-store.js), as in build/bundle.js

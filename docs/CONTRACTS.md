@@ -666,6 +666,15 @@ bevor `migrateSettings` läuft.
   entfällt, ebenso unter `opts.reserved()` (Legende, Zoomknöpfe, Steckbrief); ab Zoom 8 (`DETAIL_ZOOM`) nur noch die
   Auswahl. `view.stats()` nennt dazu `mode` und `labels`. CARTOs ruhige Kacheln ohne Namen wurden zuerst probiert:
   seit 2026 verlangen sie einen API-Schlüssel und zeigen ohne ihn „API KEY REQUIRED“.
+* Detailkarte aus Vektorkacheln (0.12): ab Zoom 7 (`VECTOR_FROM`) legt `osm-view.js` die Leaflet-Ebene
+  `vector-layer.js` (`VectorLayer`, `div.wm-vector` im `tilePane`) an. MapLibre GL zeichnet nur; Maus, Tasten und Touch
+  bleiben bei Leaflet, die Kamera folgt (`jumpTo` mit Zoom minus 1, weil MapLibre mit Kacheln von 512 px zählt).
+  MapLibre wird erst dann geladen (dynamischer Import, Worker `dist/map-worker.js`). `vector-style.js`
+  `vectorStyle(theme, lang)` macht den Stil (Schema OpenMapTiles, Quelle `https://tiles.openfreemap.org/planet`,
+  Schrift ebenda). `opts.detail`/`setDetail('vector' | 'image')`, gemerkt in `localStorage` `lesesaal.worldmapDetail`,
+  Knopf `.wm-zdetail`. Mit der Vektorkarte haben die Bildkacheln `maxZoom` 7 (nur unter dem Atlas). Scheitert sie
+  (kein WebGL 2, keine Kachel in 12 s, Kontext verloren), übernehmen die Bildkacheln bis Zoom 19; `reload()` und der Knopf
+  versuchen es neu. `stats().detail`: `vector`, `vector-loading`, `image`.
 * `app/src/ui/worldmap/osm-view.js` (`OsmView(el, data, { onHover(hit, e), onClick(hit, e), onTiles({ loaded, failed }) })`)
   zeigt die Kacheln von OpenStreetMap (`https://tile.openstreetmap.org/{z}/{x}/{y}.png`) mit Leaflet 1.9.4 in einem
   `div.wm-canvas.wm-osm` im Körper der Tafel. Die Kacheln sind gewöhnliche Bilder der Seite: Die selbst gezeichnete

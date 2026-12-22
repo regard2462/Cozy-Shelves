@@ -18,6 +18,7 @@ const entries = {
   'floor-worker': 'app/src/workers/floor-worker.js',         // the floors of the rooms (world/floors.js) and their pictures in the settings
   'diagram-worker': 'app/src/workers/diagram-worker.js',   // chess diagrams on night pages (reader)
   'side-cover-worker': 'app/src/workers/side-cover-worker.js',   // the cover pictures on the sides of the books (world/side-covers.js)
+  'map-worker': 'node_modules/maplibre-gl/dist/maplibre-gl-worker.mjs',   // reads the vector tiles of the world map (ui/worldmap/vector-layer.js)
   'texture-worker': 'app/src/workers/texture-worker.js',     // the textures of the rooms painted ahead at a first start (world/texture-store.js)
   dev: 'app/src/dev.js',
 };

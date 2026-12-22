@@ -19,6 +19,9 @@
 const { encode } = require('./png-lite.js');
 
 const HOST = 'tile.openstreetmap.org';
+// the vector tiles of the detailed map (vector-layer.js) are taken away as well, so that the picture tiles show and can
+// be checked; the vector map has a check of its own (worldmap-vector-check.js)
+const VECTOR = 'https://tiles.openfreemap.org/**';
 const PATTERN = `https://${HOST}/**`;
 const COLOURS = [[226, 214, 188], [198, 222, 190]];      // beige and pale green, neither is the map's own background
 const LINE = [128, 128, 128];
@@ -39,7 +42,7 @@ const valid = (url) => { const m = /^https:\/\/[^/]+\/(\d+)\/(\d+)\/(\d+)\.png$/
 /** the colour a tile of this address has (the checkerboard) */
 const colourOf = (url) => { const t = parse(url); return t ? COLOURS[(t.x + t.y) % 2] : null; };
 
-async function serveTiles({ page, app, context }) {
+async function serveTiles({ page, app, context, vector = false }) {
   const st = { mode: 'ok', served: 0, aborted: 0, bad: [], requested: new Set(), handled: new Set() };
   const handler = (route) => {
     const url = route.request().url();
@@ -55,13 +58,15 @@ async function serveTiles({ page, app, context }) {
   const target = page || context;
   target.on('request', (r) => { if (r.url().includes(HOST)) st.requested.add(r.url()); });
   await target.route(PATTERN, handler);
+  const noVector = (route) => route.abort('internetdisconnected');
+  if (!vector) await target.route(VECTOR, noVector);
   return {
     get mode() { return st.mode; }, set mode(m) { st.mode = m; },
     get served() { return st.served; }, get aborted() { return st.aborted; },
     /** addresses that are no tile (answered 404 like the real server) */
     get bad() { return st.bad.slice(); },
     /** the route off again (for a check that goes on with other things: a route turns the page's HTTP cache off) */
-    async stop() { await target.unroute(PATTERN, handler); },
+    async stop() { await target.unroute(PATTERN, handler); if (!vector) await target.unroute(VECTOR, noVector); },
     /** tile addresses the page asked for that the route never saw (should be none) */
     unrouted() { return [...st.requested].filter((u) => !st.handled.has(u)); },
     colourOf, parse, COLOURS, HOST,

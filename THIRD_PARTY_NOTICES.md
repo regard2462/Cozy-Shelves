@@ -21,6 +21,7 @@ table at the end of this document.
 | Kotlin standard library, Android Gradle Plugin (the Android app only) | 2.1.0, 8.7.3 | Apache-2.0 | the language of the shell, the build | <https://github.com/JetBrains/kotlin>, <https://developer.android.com/build> |
 | three.js | r186 (0.186.0) | MIT | 3D world | <https://github.com/mrdoob/three.js> |
 | Leaflet | 1.9.4 | BSD-2-Clause | the world map (shows the tiles of OpenStreetMap) | <https://github.com/Leaflet/Leaflet> |
+| MapLibre GL JS | 6.23.1 | BSD-3-Clause | the streets and towns of the world map, from vector tiles | <https://github.com/maplibre/maplibre-gl-js> |
 | foliate-js | vendored in `vendor-src/foliate-js` | MIT | reader for EPUB, MOBI, AZW3, FB2, CBZ | <https://github.com/johnfactotum/foliate-js> |
 | PDF.js | 5.5.207 | Apache-2.0 | PDF pages | <https://github.com/mozilla/pdf.js> |
 | Adobe CMaps, Foxit fonts, Liberation Sans (part of PDF.js) | | BSD-3-Clause, BSD-3-Clause, OFL-1.1 | PDF text encodings and standard fonts | <https://github.com/mozilla/pdf.js> |
@@ -78,6 +79,7 @@ address of the item it fetches. Nothing they return is shipped with the program.
 |---|---|---|
 | OpenStreetMap tile servers (OpenStreetMap Foundation) | the world map: only the tiles of the area on the screen, requested as "Cozy Shelves" (tile usage policy) | data ODbL 1.0, cartography CC BY-SA 2.0, © OpenStreetMap contributors |
 | Open-Meteo (weather and geocoding API) | the weather "Like outside" | data under CC BY 4.0 (Open-Meteo.com), free for non-commercial use |
+| OpenFreeMap (vector tiles and the letters of the map) | the world map, zoomed in | data © OpenStreetMap contributors (ODbL), schema © OpenMapTiles (CC BY 4.0), fonts Noto Sans (OFL-1.1) |
 | Open Library (search, covers, ISBN look-up) | covers, metadata, shelving new books | Open Library's terms; covers: rights of publishers and designers |
 | Goodreads (suggestions of its search) | covers, series | Goodreads' terms of use; covers: rights of publishers and designers |
 | Apple Books (iTunes Search API) | covers | Apple's terms for the iTunes Search API; artwork: rights of publishers and designers |
@@ -191,6 +193,7 @@ Bundled into `app/dist`, copied into `app/vendor` by `build/vendor.js`, or insta
 | lop | 0.4.2 | BSD-2-Clause | main process (installed into the package) | <https://github.com/mwilliamson/lop> |
 | lru-cache | 11.5.2 | BlueOak-1.0.0 | main process (installed into the package) | <https://github.com/isaacs/node-lru-cache> |
 | mammoth | 1.12.3 | BSD-2-Clause | main process (installed into the package) | <https://github.com/mwilliamson/mammoth.js> |
+| maplibre-gl | 6.23.1 | BSD-3-Clause | bundled into app/dist | <https://github.com/maplibre/maplibre-gl-js> |
 | marked | 16.4.2 | MIT | main process (installed into the package) | <https://github.com/markedjs/marked> |
 | mdn-data | 2.27.1 | CC0-1.0 | main process (installed into the package) | <https://github.com/mdn/data> |
 | onnxruntime-common | 1.21.0 | MIT | bundled into app/dist | <https://github.com/Microsoft/onnxruntime> |

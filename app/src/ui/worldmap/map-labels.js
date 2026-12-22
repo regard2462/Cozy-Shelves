@@ -59,6 +59,7 @@ export const LabelLayer = L.Layer.extend({
   initialize(data, opts = {}) {
     this.data = data;
     this.reserved = opts.reserved || null;
+    this.opts = opts;          // opts.streets(): the vector map with names of its own is showing
     this.selected = null;
     this.fontFamily = '';
   },
@@ -118,7 +119,8 @@ export const LabelLayer = L.Layer.extend({
       return true;
     };
 
-    if (selCity) city(selCity, ' sel');
+    // (the vector map writes the name itself, beside the ring of the selection)
+    if (selCity && !(z >= DETAIL_ZOOM && this.opts.streets?.())) city(selCity, ' sel');
     if (z < DETAIL_ZOOM || this.always) {
       // seas first (they lie where nothing else is), then the countries by rank, then capitals and cities
       for (const s of SEAS) {

@@ -15,6 +15,7 @@ Urheberrechtsvermerken in `THIRD_PARTY_LICENSES.txt` (wird von `npm run dist:win
 | Android-App: AndroidX (webkit 1.12, activity 1.9, core 1.15), Kotlin-Standardbibliothek 2.1, Android Gradle Plugin 8.7 | WebView-Hülle der Android-App (`android/`), nur im APK | Apache-2.0 |
 | three.js r186 | 3D-Welt | MIT |
 | Leaflet 1.9.4 | Weltkarte (zeigt die Kacheln von OpenStreetMap) | BSD-2-Clause |
+| MapLibre GL JS 6.23.1 | Weltkarte, Straßen und Orte aus Vektorkacheln (OpenFreeMap, Schema von OpenMapTiles, Daten © OpenStreetMap-Mitwirkende, ODbL) | BSD-3-Clause |
 | foliate-js (John Factotum) mit fflate und zip.js | Reader für EPUB, MOBI, AZW3, FB2, CBZ | MIT, MIT, BSD-3-Clause |
 | PDF.js 5.5 (Mozilla) mit Adobe-CMaps, Foxit- und Liberation-Schriften | PDF-Darstellung | Apache-2.0, BSD-3-Clause, OFL-1.1 |
 | chessground (lichess.org) mit den Figuren „cburnett“ (Colin M.L. Burnett) | 2D-Schachbrett | GPL-3.0-or-later, Figuren GPL-2.0-or-later |

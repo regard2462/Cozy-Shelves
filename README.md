@@ -121,8 +121,9 @@ keyboard and mouse or with a game controller.
 - A world map with country and city profiles, Wikipedia summaries and Google Street View. The overview is a quiet
   atlas drawn from the app's own data (soft country colours, lakes and great rivers, names of countries, capitals,
   cities and seas in the interface language, never overlapping) with four views: countries, continents, population
-  density and GDP per head, each with a legend. Zoomed into a region, OpenStreetMap's map takes over, muted; its
-  tiles come from OpenStreetMap's tile servers (the app identifies itself as Cozy Shelves and sends nothing about you or
+  density and GDP per head, each with a legend. Zoomed into a region, OpenStreetMap's streets and towns take over,
+  drawn from vector tiles: sharp at every zoom, names in the interface language, a dark map of its own. They come from
+  OpenFreeMap; a button shows OpenStreetMap's own picture tiles instead (the app identifies itself as Cozy Shelves and sends nothing about you or
   your books). The overview works offline.
 - Chess against Stockfish and tactics puzzles; on the computers Go, Nine Men's Morris, draughts, Reversi, Mastermind,
   Sudoku, 2048, Minesweeper, Snake, Blocks, Solitaire, Memory and Lichess.
@@ -379,6 +380,7 @@ line. A few of them:
 | `flee-check` | the flight of the animals: looking up, trotting off, stopping in view, calming down, the visit going on elsewhere (`FL_PARTS`, `FL_SHOTS`) |
 | `winter-check` | tracks in the snow, the frozen lake (walking, sliding, the jetty, steps), snow on the path, the deck and the jetty (`WT_PARTS`, `WT_SHOTS=1`) |
 | `sound-check` | the sounds of the world, footsteps, single sound switches, offline renders as WAV files |
+| `worldmap-vector-check` | the streets and towns from vector tiles (live from OpenFreeMap): sharpness, names, themes, the switch, the fallback |
 | `worldmap-check`, `worldmap-real-check` | the world map with OpenStreetMap's tiles (served by the checks themselves, no requests to OpenStreetMap): hover, click, cards, search, history, small island states, no connection |
 | `gpu-recovery-check` | the end of the graphics process: the window rebuilt, the player back in place, `logs\gpu.log` (ends the test app's own GPU process) |
 | `quit-check`, `quit-close-check` | closing the window ends the app, also while the full-text index reads a book |

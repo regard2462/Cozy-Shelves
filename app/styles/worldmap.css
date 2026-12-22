@@ -198,6 +198,9 @@
 :root[data-theme="sepia"] .wm-osm .wm-tiles { filter: saturate(0.45) sepia(0.25) brightness(1.02) contrast(0.92); }
 :root[data-theme="dark"] .wm-osm { --wm-water: #1e2a33; --wm-river: #2e4553; }
 :root[data-theme="dark"] .wm-osm .wm-tiles { filter: invert(1) hue-rotate(180deg) brightness(0.9) contrast(0.85) saturate(0.45); }
+.wm-osm .wm-vector { position: absolute; left: 0; top: 0; pointer-events: none; }
+.wm-osm .wm-vector canvas { position: absolute; left: 0; top: 0; }
+.wm-zdetail[aria-pressed="true"] { color: var(--accent); }
 .wm-osm .wm-lake, .wm-osm .wm-sea { fill: var(--wm-water); }
 .wm-osm .wm-river { stroke: var(--wm-river); fill: none; stroke-linecap: round; }
 .wm-osm[data-zoom="1"] .wm-river.r2, .wm-osm[data-zoom="2"] .wm-river.r2, .wm-osm[data-zoom="3"] .wm-river.r2,

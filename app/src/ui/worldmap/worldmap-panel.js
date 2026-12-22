@@ -22,6 +22,9 @@ import { MODES, modeName, legendOf, densityOf, perHeadOf, continentName } from '
 // the view of the map the reader chose last (a convenience of this device)
 const MODE_KEY = 'lesesaal.worldmapMode';
 const savedMode = () => { try { const m = localStorage.getItem(MODE_KEY); return MODES.includes(m) ? m : 'countries'; } catch { return 'countries'; } };
+// what draws the streets: 'vector' (sharp, names in the interface's language) or 'image' (OpenStreetMap's own pictures)
+const DETAIL_KEY = 'lesesaal.worldmapDetail';
+const savedDetail = () => { try { return localStorage.getItem(DETAIL_KEY) === 'image' ? 'image' : 'vector'; } catch { return 'vector'; } };
 
 const CARD_W = 392;
 
@@ -51,7 +54,10 @@ export async function mount(container, ctx, params = {}) {
   const zoomIn = h('button.wm-zbtn', { type: 'button', onclick: () => view?.zoomAt(2) }, '+');
   const zoomOut = h('button.wm-zbtn', { type: 'button', onclick: () => view?.zoomAt(0.5) }, '−');
   const zoomAll = h('button.wm-zbtn.wm-zall', { type: 'button', onclick: () => view?.fit() }, '⌂');
-  const zoomBox = h('div.wm-zoom', zoomIn, zoomOut, zoomAll);
+  // the streets as a drawn map or as OpenStreetMap's pictures; there while the streets show (onAtlas)
+  let detail = savedDetail();
+  const btnDetail = h('button.wm-zbtn.wm-zdetail', { type: 'button', hidden: true, onclick: () => setDetail(detail === 'vector' ? 'image' : 'vector') }, '▦');
+  const zoomBox = h('div.wm-zoom', zoomIn, zoomOut, zoomAll, btnDetail);
   const card = h('aside.wm-card', { hidden: true });
   // what the map is for, until the first card opens (Einstellungen → Hinweise einblenden)
   const hint = h('div.wm-hint', { role: 'note', hidden: ctx.state?.settings?.hints === false });
@@ -79,6 +85,7 @@ export async function mount(container, ctx, params = {}) {
       ? T('Tippen auf ein Land oder eine Stadt öffnet den Steckbrief · Wischen verschiebt · zwei Finger zoomen', 'Tap a country or a city for its profile · Swipe to move · Pinch to zoom')
       : T('Klick auf ein Land oder eine Stadt öffnet den Steckbrief · Ziehen verschiebt · Mausrad zoomt', 'Click a country or a city for its profile · Drag to move · Wheel to zoom');
     zoomIn.title = T('Vergrößern (+)', 'Zoom in (+)'); zoomOut.title = T('Verkleinern (−)', 'Zoom out (−)'); zoomAll.title = T('Ganze Welt (0)', 'Whole world (0)');
+    renderDetail();
     renderLegend();
     offline.replaceChildren(
       h('p', T('Ohne Internet zeigt die Karte nur Länder und Namen, keine Landschaft und Straßen.', 'Without the internet the map shows countries and names only, no landscape or streets.')),
@@ -91,6 +98,18 @@ export async function mount(container, ctx, params = {}) {
         ...lg.items.map(([col, text]) => h('span.wm-lg-item', h('i.wm-lg-swatch', { style: { background: col } }), text))) : null,
       h('div.wm-modes', { role: 'radiogroup', 'aria-label': T('Ansicht der Karte', 'View of the map') },
         ...MODES.map((m) => h('button.wm-mode' + (m === mode ? '.on' : ''), { type: 'button', role: 'radio', 'aria-checked': String(m === mode), onclick: () => setMode(m) }, modeName(m))))].filter(Boolean));
+  }
+  function renderDetail() {
+    btnDetail.title = detail === 'vector' ? T('Kartenbild von OpenStreetMap zeigen', 'Show OpenStreetMap\'s own picture') : T('Scharfe Karte mit deutschen Namen zeigen', 'Show the sharp map with English names');
+    btnDetail.setAttribute('aria-label', btnDetail.title);
+    btnDetail.setAttribute('aria-pressed', String(detail === 'image'));
+  }
+  function setDetail(d) {
+    sfx('click');
+    detail = d;
+    try { localStorage.setItem(DETAIL_KEY, d); } catch { /* private mode */ }
+    renderDetail();
+    view?.setDetail(d);
   }
   function setMode(m) {
     if (m === mode) return;
@@ -126,9 +145,9 @@ export async function mount(container, ctx, params = {}) {
     return end - now;
   };
   view = new OsmView(mapEl, data, {
-    dark: isDark(), mode,
+    dark: isDark(), mode, detail,
     // the views colour the atlas only: in the streets of the tiles the switch would do nothing
-    onAtlas: (shown) => { legend.hidden = !shown; },
+    onAtlas: (shown) => { legend.hidden = !shown; btnDetail.hidden = shown; },
     // the names of the atlas keep clear of the legend, the zoom buttons and the card (boxes in the map's px)
     reserved: () => {
       const b = mapEl.getBoundingClientRect();

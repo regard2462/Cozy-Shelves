@@ -21,6 +21,12 @@ mit freien Büchern, ein eingebauter Lesebrowser, ein Plattenspieler mit ruhiger
 Schachtisch mit Stockfish und Taktikaufgaben sowie zwei Computer am Eingang mit Katalog, Statistik und Spielen.
 Alles lässt sich mit Tastatur und Maus oder mit einem Controller bedienen.
 
+## Neu in 0.12.0 (in Arbeit)
+
+* **Schärfere Weltkarte**: Straßen und Orte werden jetzt gezeichnet statt als Bild geladen. Sie bleiben bei jedem
+  Zoom scharf, die Ortsnamen stehen in der Sprache der Oberfläche, und Dunkel und Sepia haben eigene Farben. Der Knopf
+  ▦ unten rechts zeigt wieder das Kartenbild von OpenStreetMap.
+
 ## Neu in 0.11.0
 
 * **Grafikstil**: Unter *Einstellungen → Allgemein* wählst du zwischen Klassisch, Cartoon und Realistisch. Die Qualität
@@ -916,7 +922,8 @@ stehen nur so viele Namen da, wie Platz haben, wichtige zuerst, und keiner über
 die Ansicht: *Länder* (die politische Karte), *Kontinente*, *Bevölkerung* (Einwohner je km² in sechs Stufen) oder
 *Wohlstand* (Wirtschaftsleistung je Einwohner in US-Dollar), jeweils mit Legende; die Wahl bleibt beim nächsten
 Öffnen. Zoomst du weiter in eine Region, geht der Atlas in die Karte von OpenStreetMap über, mit Orten, Straßen und
-Landschaft bis zu einzelnen Häusern, farblich gedämpft. Über Ländern und Städten wird der Zeiger zur Hand, das Land
+Landschaft bis zu einzelnen Häusern. Sie ist bei jedem Zoom scharf, und die Ortsnamen stehen in der Sprache der
+Oberfläche. Der Knopf ▦ zeigt stattdessen das Kartenbild von OpenStreetMap. Über Ländern und Städten wird der Zeiger zur Hand, das Land
 wird umrandet, ein sehr kleines Land bekommt einen Ring, und der Tooltip nennt Hauptstadt und Einwohner (in den
 Ansichten Bevölkerung und Wohlstand den Wert des Landes, bei einer Stadt Land und Einwohner). Ein Klick knapp neben die Küste eines Inselstaats wählt ihn, in kleinen Ländern öffnet nur der Punkt
 selbst die Hauptstadt. Die Pfeile ‹ › oben links, `Alt`+`←`/`→` und die Maustasten 4 und 5 führen zurück und vor
@@ -938,11 +945,13 @@ der Tafel steht die Welt still, dort liegt ein Standbild von ihr.
 
 Der Atlas und die Steckbriefe gehören zum Programm und gehen auch ohne Internet (Natural Earth, gemeinfrei,
 Staatsgrenzen in deutscher Sichtweise; Sprachen, Währungen, Flächen und Einwohner der Städte aus Wikidata; erneuert
-mit `node build/worldmap-data.js <Ordner>`). Die Detailkarte kommt von den Kachelservern von OpenStreetMap. Cozy Shelves
+mit `node build/worldmap-data.js <Ordner>`). Die Detailkarte kommt von OpenFreeMap (tiles.openfreemap.org), das
+Kartenbild und der Untergrund der Übersicht von den Kachelservern von OpenStreetMap. Fehlt WebGL 2 oder ist OpenFreeMap
+nicht erreichbar, erscheint von selbst das Kartenbild. Cozy Shelves
 lädt nur die Kacheln des sichtbaren Ausschnitts und meldet sich dabei als Cozy Shelves, wie es die Nutzungsrichtlinie
 der Server verlangt. Daten über dich oder deine Bücher gehen nicht mit. Ohne Verbindung sagt ein kleiner Hinweis oben,
 dass nur die Übersicht zu sehen ist, mit „Erneut versuchen“. Kartendaten © OpenStreetMap-Mitwirkende (ODbL), der
-Vermerk steht unten links in der Karte. Im Erscheinungsbild Dunkel hat der Atlas eigene dunkle Farben.
+Vermerk steht unten links in der Karte. Im Erscheinungsbild Dunkel haben Atlas und Detailkarte eigene dunkle Farben.
 
 ## Mediathek
 

@@ -157,6 +157,18 @@ globalThis.document = globalThis.document || { documentElement: {} };
     assert.deepStrictEqual(D.linesOf([w('Der', 0, 0), w('Turm', 40, 1), w('rechts', 300, 0), w('steht', 0, 20), { t: ' ', x: 0, y: 40, w: 5, h: 5 }]).map((l) => l.t), ['Der Turm', 'rechts', 'steht']);
   });
 
+  console.log('the detailed world map (ui/worldmap/vector-style.js)');
+  const V = await importApp('app/src/ui/worldmap/vector-style.js');
+  const { validateStyleMin } = await import('@maplibre/maplibre-gl-style-spec');
+  await test('the style is valid in every theme and language, one bad layer would leave no map at all', () => {
+    for (const theme of ['light', 'sepia', 'dark']) for (const lang of ['de', 'en']) {
+      const s = V.vectorStyle(theme, lang);
+      assert.deepStrictEqual(validateStyleMin(s).map((e) => e.message), [], theme + ' ' + lang);
+      assert(!/undefined/.test(JSON.stringify(s)) && s.layers.every((l) => Object.values({ ...l.paint, ...l.layout }).every((v) => v !== undefined)));
+      assert(JSON.stringify(s).includes('name:' + lang) && !JSON.stringify(s).includes(lang === 'de' ? 'name:en' : 'name:de'));
+    }
+  });
+
   console.log('the German texts of the interface');
   await test('no dash as punctuation in a German text of the panels', () => {
     const dirs = [path.join(ROOT, 'app', 'src', 'ui'), path.join(ROOT, 'app', 'src', 'i18n'), path.join(ROOT, 'app', 'src', 'input')];

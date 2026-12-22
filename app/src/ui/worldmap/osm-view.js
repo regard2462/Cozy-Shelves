@@ -10,6 +10,12 @@
 // map is still there. (CARTO's quiet basemaps without names were tried first; they ask for an API key since 2026
 // and print "API KEY REQUIRED" over the map without one.)
 //
+// Since 0.12 the streets and towns are drawn from vector tiles (vector-layer.js: OpenFreeMap's tiles of OpenStreetMap's
+// data, MapLibre): sharp at every zoom, with the names in the interface's language and a dark map of its own. The
+// picture tiles stay under the atlas of the overview as before, and they are the detailed map where the vector map
+// cannot run or does not reach the screen: by themselves (no WebGL 2, no tile), or with the switch of the panel
+// (opts.detail 'image').
+//
 // The countries and cities of data.js stay the knowledge behind the map: the pointer finds the country or city under
 // it (even-odd test on the Natural Earth outlines, the city dots of the places), a selected country is outlined, and
 // the panel's cards, search and history work as before. Without a connection the tiles do not come, the colours and
@@ -21,12 +27,17 @@ import L from 'leaflet';
 import { project, unproject } from './data.js';
 import { LabelLayer } from './map-labels.js';
 import { MODES, fillOf, fillOpacity } from './map-style.js';
+import { VectorLayer } from './vector-layer.js';
+import { currentTheme } from '../../core/theme.js';
+import { i18n } from '../../core/i18n.js';
 
 const TILES = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 const ATTRIBUTION = '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> · Natural Earth · Wikidata';
 const CITY_REACH = 9;        // a city answers this far from its point (CSS px)
 const COAST_REACH = 7;       // a click this close to a coast still finds the country (small island states)
 const SMALL = 12;            // a country smaller than this on the screen (CSS px) gets a ring around it
+const VECTOR_FROM = 7;       // the vector map is there from here on, a little before the atlas gives way (map-style.js)
+const IMAGE_MAX = 19;
 const WORLD = [[-56, -171], [77, 181]];
 
 export class OsmView {
@@ -36,6 +47,8 @@ export class OsmView {
     this.tileStats = { loaded: 0, failed: 0 };
     this.zacc = 0;
     this.hoverKey = '';
+    this.detail = opts.detail === 'image' ? 'image' : 'vector';
+    this.vector = null; this.vectorFailed = false;
     this.latlngs = new Map();          // country index → its outline as Leaflet rings (made once)
     this.dark = !!opts.dark;
     this.mode = MODES.includes(opts.mode) ? opts.mode : 'countries';
@@ -51,7 +64,7 @@ export class OsmView {
     map.attributionControl.setPrefix(false);
     map.attributionControl.setPosition('bottomleft');
     L.control.scale({ imperial: false, position: 'bottomleft', maxWidth: 140 }).addTo(map);
-    this.tiles = L.tileLayer(TILES, { maxZoom: 19, keepBuffer: 2, attribution: ATTRIBUTION, className: 'wm-tiles' }).addTo(map);
+    this.tiles = L.tileLayer(TILES, { maxZoom: this.#useVector() ? VECTOR_FROM : IMAGE_MAX, keepBuffer: 2, attribution: ATTRIBUTION, className: 'wm-tiles' }).addTo(map);
     // without tiles (no connection) the atlas stays at every zoom, else close up there would be only water
     const noTiles = () => { const off = this.tileStats.failed >= 4 && this.tileStats.loaded === 0; if (off !== !!this.noTiles) { this.noTiles = off; this.labels?.setAlways(off); this.#zoomed(); } };
     this.tiles.on('tileload', () => { this.tileStats.loaded++; noTiles(); this.opts.onTiles?.(this.tileStats); });
@@ -62,7 +75,7 @@ export class OsmView {
     map.getPane('wm-fill').style.pointerEvents = 'none';
     this.fillRenderer = L.svg({ pane: 'wm-fill', padding: 0.3 });
     this.fills = L.layerGroup();
-    this.labels = new LabelLayer(data, { reserved: opts.reserved }).addTo(map);
+    this.labels = new LabelLayer(data, { reserved: opts.reserved, streets: () => !!this.vector?.ready }).addTo(map);
     this.selLayer = L.layerGroup().addTo(map);
     this.hoverLayer = L.layerGroup().addTo(map);
     // the colours are made once the panel stands (250 outlines, about 100 000 points)
@@ -78,6 +91,37 @@ export class OsmView {
   }
 
   get zoom() { return this.map.getZoom(); }
+
+  /** Does the vector map show the streets, or the picture tiles? */
+  #useVector() { return this.detail === 'vector' && !this.vectorFailed; }
+  /** The layers of the detailed map for the zoom as it stands. */
+  #detailLayers() {
+    const use = this.#useVector(), max = use ? VECTOR_FROM : IMAGE_MAX;
+    if (this.tiles.options.maxZoom !== max) {
+      this.tiles.options.maxZoom = max;
+      // off the map and on again: see reload()
+      this.tiles.remove(); this.tiles.addTo(this.map);
+    }
+    const want = use && this.map.getZoom() >= VECTOR_FROM;
+    if (!use && this.vector) { this.vector.remove(); this.vector = null; this.labels.redraw(); }
+    if (!want || this.vector) return;
+    this.vector = new VectorLayer({
+      theme: currentTheme(), lang: i18n.lang !== 'en' ? 'de' : 'en',
+      onReady: () => { this.tileStats.loaded++; this.noTiles = false; this.labels.setAlways(false); this.labels.redraw(); this.#zoomed(); this.opts.onTiles?.(this.tileStats); },
+      onFail: (reason) => {
+        console.info('[worldmap] picture tiles instead of the vector map:', reason);
+        this.vectorFailed = true;
+        // not inside MapLibre's own event
+        setTimeout(() => { if (!this.destroyed) this.#detailLayers(); }, 0);
+      },
+    }).addTo(this.map);
+  }
+  /** 'vector' or 'image': what shows the streets (the switch of the panel). */
+  setDetail(detail) {
+    this.detail = detail === 'image' ? 'image' : 'vector';
+    this.vectorFailed = false;
+    this.#detailLayers();
+  }
 
   #buildFills() {
     if (this.destroyed) return;
@@ -107,6 +151,7 @@ export class OsmView {
     this.el.classList.toggle('wm-atlas', op > 0.5);
     if ((op > 0) !== this.atlasShown) { this.atlasShown = op > 0; this.opts.onAtlas?.(this.atlasShown); }
     this.el.dataset.zoom = String(Math.floor(z));
+    if (!this.destroyed) this.#detailLayers();
   }
   /** The view of the map (map-style.js MODES). */
   setMode(mode) {
@@ -118,6 +163,7 @@ export class OsmView {
   }
   /** The theme changed: the dark colours of the countries or the light ones (the tiles are tinted in CSS). */
   setDark(dark) {
+    this.#look();
     if (!!dark === this.dark) return;
     this.dark = !!dark;
     this.fills.eachLayer((l) => { if (l.country) l.setStyle(this.#fillStyle(l.country)); });
@@ -270,11 +316,12 @@ export class OsmView {
   panBy(dx, dy, animate = true) { this.map.panBy([dx, dy], { animate }); }
   resize() { this.map.invalidateSize({ pan: false }); }
   /** The interface's language changed: the names of the atlas anew. */
-  invalidate() { this.labels.redraw(); }
+  invalidate() { this.labels.redraw(); this.#look(); }
+  #look() { this.vector?.setLook(currentTheme(), i18n.lang !== 'en' ? 'de' : 'en'); }
   /** Try the tiles again (after the connection came back). Not tiles.redraw(): Leaflet 1.9.4 takes the map's zoom
    *  there unrounded, and at the whole world's zoom of 2.25 the tiles were asked for as /2.25/x/y.png, which no server
    *  has. Off the map and on again, the layer starts like a new view, with the zoom of its tiles rounded. */
-  reload() { this.tileStats = { loaded: 0, failed: 0 }; this.noTiles = false; this.labels.setAlways(false); this.#zoomed(); this.tiles.remove(); this.tiles.addTo(this.map); }
-  stats() { return { ...this.tileStats, zoom: this.zoom, tiles: this.el.querySelectorAll('.leaflet-tile-pane img.leaflet-tile-loaded').length, mode: this.mode, labels: this.el.querySelectorAll('.wm-l').length }; }
-  destroy() { this.destroyed = true; clearTimeout(this.fillTimer); this.map.remove(); }
+  reload() { this.vectorFailed = false; this.vector?.remove(); this.vector = null; this.tileStats = { loaded: 0, failed: 0 }; this.noTiles = false; this.labels.setAlways(false); this.#zoomed(); this.tiles.remove(); this.tiles.addTo(this.map); }
+  stats() { return { ...this.tileStats, detail: this.vector ? (this.vector.ready ? 'vector' : 'vector-loading') : 'image', zoom: this.zoom, tiles: this.el.querySelectorAll('.leaflet-tile-pane img.leaflet-tile-loaded').length, mode: this.mode, labels: this.el.querySelectorAll('.wm-l').length }; }
+  destroy() { this.destroyed = true; clearTimeout(this.fillTimer); this.vector?.remove(); this.vector = null; this.map.remove(); }
 }
